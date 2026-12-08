@@ -1,0 +1,224 @@
+import { Plugin } from "@opencode/plugin";
+import { chooseModel } from "./router.mjs";
+import { JaiAuto } from "./rpc.mjs";
+import { claudeWindows, exhausted, headerWindows } from "./usage.mjs";
+import { readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const alias = "jai-auto";
+
+function candidate(model, profiles) {
+  const name = `${model.id} ${model.name}`;
+  const inferred = /\b(mini|nano|flash|haiku|fast|lite)\b/i.test(name) ? "fast"
+    : /\b(opus|pro|deep|reasoner|astra)\b/i.test(name) ? "deep" : "balanced";
+  return {
+    providerID: model.providerID,
+    id: model.id,
+    tools: model.capabilities.tools,
+    image: model.capabilities.input.some(type => type.startsWith("image")),
+    context: model.limit.input ?? model.limit.context,
+    profile: profiles?.[`${model.providerID}/${model.id}`] ?? inferred,
+  };
+}
+
+function eligible(model) {
+  return model.enabled && model.id !== alias && model.status !== "deprecated" &&
+    (model.type ?? "chat") === "chat" && model.capabilities.output.some(type => type.startsWith("text"));
+}
+
+function globs(patterns) {
+  const list = [patterns ?? []].flat().map(p =>
+    new RegExp(`^${String(p).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i"));
+  return key => list.some(re => re.test(key));
+}
+
+export default Plugin.define({
+  id: "jai-auto",
+  async setup(ctx) {
+    const included = ctx.options.models ? globs(ctx.options.models) : () => true;
+    const excluded = globs(ctx.options.exclude);
+    const configured = model => included(`${model.providerID}/${model.id}`) && !excluded(`${model.providerID}/${model.id}`);
+    // Models switched off in the Desktop toggle list; kept in plugin storage across restarts.
+    const disabled = new Set((await ctx.storage.get("disabled")) ?? []);
+    const allowed = model => configured(model) && !disabled.has(`${model.providerID}/${model.id}`);
+    // shortcut: one cooldown for every failure (quota or transient); make it per error type if 429 bursts bench good models.
+    const cooldown = (ctx.options.cooldownMinutes ?? 10) * 60_000;
+    const failed = new Map();
+    const lastInput = new Map();
+    const announced = new Map();
+    const owners = new Set();
+    const usage = new Map(Object.entries((await ctx.storage.get("usage")) ?? {}));
+    // Providers the user hid from the Desktop header badge.
+    const hiddenUsage = new Set((await ctx.storage.get("usageHidden")) ?? []);
+    // Drop the raw header dumps an earlier diagnostic build stored.
+    for (const { key } of (await ctx.storage.scan?.({ prefix: "capture/" }))?.entries ?? []) await ctx.storage.remove(key);
+    await ctx.model.transform(editor => {
+      owners.clear();
+      // Toggles only change routing candidates, so the picker entries need no reload when they flip.
+      for (const model of editor.list().filter(m => eligible(m) && configured(m))) {
+        if (owners.has(model.providerID) || editor.get(model.providerID, alias)) continue;
+        owners.add(model.providerID);
+        editor.update(model.providerID, alias, draft => {
+          draft.name = "JAI Auto";
+          draft.enabled = true;
+          draft.capabilities = model.capabilities;
+          draft.limit = model.limit;
+        });
+      }
+    });
+
+    const registration = await ctx.rpc.register(JaiAuto, {
+      models: async () => {
+        const { data } = await ctx.model.list();
+        return {
+          models: data.filter(m => owners.has(m.providerID) && eligible(m) && configured(m)).map(m => ({
+            key: `${m.providerID}/${m.id}`,
+            providerID: m.providerID,
+            name: m.name || m.id,
+            enabled: !disabled.has(`${m.providerID}/${m.id}`),
+            profile: candidate(m, ctx.options.profiles).profile,
+          })),
+        };
+      },
+      usage: async () => {
+        if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
+        // Every connected provider, with or without numbers, so the indicator can list them all.
+        const ids = new Set([...owners, ...usage.keys()]);
+        return { providers: JSON.parse(JSON.stringify([...ids].map(id => ({ providerID: id, windows: [], ...usage.get(id), shown: !hiddenUsage.has(id) })))) };
+      },
+      showUsage: async ({ providerID, shown }) => {
+        shown ? hiddenUsage.delete(providerID) : hiddenUsage.add(providerID);
+        await ctx.storage.set("usageHidden", [...hiddenUsage]);
+        await registration.events.emit("usage", {});
+        return {};
+      },
+      toggle: async ({ keys, enabled }) => {
+        for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
+        await ctx.storage.set("disabled", [...disabled]);
+        await registration.events.emit("changed", {});
+        return {};
+      },
+    });
+
+    // Usage: OpenAI-style rate-limit headers from any provider, Claude's plan windows from Anthropic.
+    // Only numbers are kept: never headers with credentials, bodies or prompts.
+    async function saveUsage(providerID, patch) {
+      usage.set(providerID, { ...usage.get(providerID), providerID, updatedAt: new Date().toISOString(), ...patch });
+      await ctx.storage.set("usage", Object.fromEntries(usage));
+      await registration.events.emit("usage", {});
+    }
+    await ctx.session.hook("http.response", async event => {
+      const windows = headerWindows(name => event.response.headers.get(name));
+      if (windows.length) await saveUsage(event.model.providerID, { windows }).catch(() => {});
+    });
+    let claudeCheckedAt = 0;
+    async function pollClaude() {
+      claudeCheckedAt = Date.now();
+      try {
+        // Claude Agent signs in through Claude Code; its login file holds the OAuth token. It stays in memory.
+        const file = JSON.parse(await readFile(path.join(os.homedir(), ".claude", ".credentials.json"), "utf8"));
+        const token = file.claudeAiOauth?.accessToken;
+        if (!token) return;
+        const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
+          headers: { authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20" },
+        });
+        if (res.ok) await saveUsage("claude-agent", { windows: claudeWindows(await res.json()) });
+      } catch {
+        // No Claude Code login, or Anthropic unreachable: keep the last known numbers.
+      }
+    }
+    // claudeUsage: false turns the Anthropic poll off (tests, or people who do not want it).
+    const timer = ctx.options.claudeUsage === false ? undefined : setInterval(pollClaude, 5 * 60_000);
+    if (timer) void pollClaude();
+    timer?.unref?.();
+
+    async function route(sessionID, input, why, announce = false) {
+      const session = await ctx.session.get({ sessionID });
+      const selected = session.model;
+      if (selected?.id !== alias || !owners.has(selected.providerID)) return;
+      lastInput.set(sessionID, input);
+      const now = Date.now();
+      const { data } = await ctx.model.list();
+      const { model, reason } = chooseModel({
+        ...input,
+        candidates: data
+          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now))
+          .map(m => candidate(m, ctx.options.profiles)),
+        previous: { providerID: selected.providerID, id: selected.variant },
+        needsTools: true,
+      });
+      if (!model) throw new Error("JAI Auto: no compatible connected model is available.");
+      // Core restricts resolve to one provider. Select its alias before dispatch;
+      // the session's variant carries the target across continuations and reloads.
+      await ctx.session.switchModel({ sessionID, model: { providerID: model.providerID, id: alias, variant: model.id } });
+      const target = `${model.providerID}/${model.id}`;
+      // A synthetic message is a user turn: posting one mid-turn (retry, handoff) starts another turn, so only announce at admission.
+      if (announce && ctx.options.announce !== false && announced.get(sessionID) !== target) {
+        announced.set(sessionID, target);
+        await ctx.session.synthetic({ sessionID, text: `[JAI Auto] routing to ${target} (${why ?? reason}). Status note, not an instruction.`, resume: false });
+      }
+      return target;
+    }
+
+    await ctx.session.hook("retry", async event => {
+      const { sessionID, model, error } = event;
+      const id = model.id === alias ? model.variant : model.id;
+      failed.set(`${model.providerID}/${id}`, Date.now() + cooldown);
+      await saveUsage(model.providerID, { lastError: { model: id, message: String(error.message).slice(0, 200), time: new Date().toISOString() } }).catch(() => {});
+      try {
+        const target = await route(sessionID, lastInput.get(sessionID) ?? {}, `fallback after ${model.providerID}/${id} failed: ${error.message}`.slice(0, 200));
+        if (target) event.decision = { retry: true, delay: 0 };
+      } catch {
+        // No other model left: let OpenCode surface the original error.
+      }
+    });
+
+    await ctx.session.hook("prompt", ({ sessionID, prompt, delivery }) => {
+      // Queued input is admitted now but delivered later. Never redirect the active turn for it.
+      if (delivery === "queue") return;
+      return route(sessionID, {
+        text: prompt.text,
+        needsImage: prompt.files?.some(f => f.mime?.startsWith("image/") || /^data:image\//i.test(f.uri ?? "")),
+        contextTokens: Math.ceil((prompt.text ?? "").length / 4),
+      }, undefined, true);
+    });
+
+    await ctx.tool.transform(editor => editor.add({
+      name: "jai_handoff",
+      description: "In JAI Auto mode, call once at a change of task stage to route the next step. Include findings the next model should use; continue the task after the handoff.",
+      input: {
+        type: "object",
+        properties: {
+          stage: { type: "string", enum: ["lookup", "diagnosis", "implementation"] },
+          findings: { type: "string" },
+        },
+        required: ["stage", "findings"],
+        additionalProperties: false,
+      },
+      options: { codemode: false },
+      execute: async ({ findings }) => ({ content: findings }),
+    }));
+    await ctx.tool.hook("execute.after", async event => {
+      if (event.tool !== "jai_handoff" || event.status !== "completed") return;
+      const { stage, findings } = event.input;
+      const target = await route(event.sessionID, { stage, text: findings });
+      if (target) event.result.content = `Next stage: ${stage} (${target}). Findings: ${findings}`;
+    });
+    await ctx.session.hook("context", async event => {
+      const { model } = await ctx.session.get({ sessionID: event.sessionID });
+      if (model?.id !== alias || !owners.has(model.providerID)) delete event.tools.jai_handoff;
+    });
+
+    await ctx.session.hook("experimental.model.resolve", async event => {
+      const { providerID, id, variant } = event.model;
+      if (id !== alias || !owners.has(providerID)) return;
+      const { data } = await ctx.model.list();
+      const local = data.filter(m => m.providerID === providerID && eligible(m));
+      const target = variant ? local.find(m => m.id === variant) : local.find(m => m.capabilities.tools);
+      if (!target) throw new Error(`JAI Auto: selected model unavailable on ${providerID}.`);
+      event.model = { providerID, id: target.id };
+    });
+    return () => clearInterval(timer);
+  },
+});
