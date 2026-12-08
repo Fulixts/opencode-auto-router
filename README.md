@@ -1,92 +1,69 @@
-# opencode-auto-router
-Open-source OpenCode plugin for automatic routing across your connected models.
+# JAI Auto for OpenCode
 
-## Try the prototype (OpenCode 2.4.5)
+An OpenCode plugin that routes a prompt to a compatible model among your connected providers. It uses local, deterministic rules rather than another AI call to choose a model. Routing works in OpenCode Desktop and the terminal; the interactive menus described below are Desktop-only.
 
-Run `npm install` in this checkout. To enable the plugin for both Windows
-Desktop and the CLI, add the checkout directory to the existing `plugins`
-array in your global OpenCode config (`~/.config/opencode/opencode.jsonc`).
-For a single project, use its `opencode.json` instead. Example entry:
+## Install from this repository
 
-```json
+Requires OpenCode V2 (developed against 2.4.5) and Node.js. Clone the repository, install dependencies, then add its **absolute directory path** to the `plugins` array of your global `~/.config/opencode/opencode.jsonc`:
+
+```sh
+npm install
+```
+
+```jsonc
 {
-  "plugins": [{ "package": "C:/Git/opencode-auto-router" }]
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    { "package": "C:/path/to/opencode-auto-router" }
+  ]
 }
 ```
 
-`opencode plugin list` should show `jai-auto`; `opencode models` should list
-`<provider>/jai-auto`. In Desktop, open the model picker, search for
-**JAI Auto**, select it under a provider, then send a prompt normally. The plugin
-uses local rules, not a classifier service. It can select another provider's
-Auto entry and dispatch to a real model without opening another session.
-Selecting a real model manually disables routing.
+The Desktop reads the global config; for terminal-only use you can instead add the plugin to a project's `opencode.jsonc`. Merge the entry into an existing `plugins` array rather than replacing your other plugins. The prebuilt Desktop bundle is included in this checkout; if you edit `gui.jsx`, rebuild it with `npm run build`.
 
-The prototype routes at prompt admission. During the turn, the executing model
-can call `jai_handoff` with the next stage and its findings. Local rules choose
-the next model, which receives the same session history, including tool results.
-If the executing model never signals a stage change, it keeps the task.
-Queued prompts inherit the active selection at delivery.
+Check that `opencode plugin list` includes `jai-auto` and `opencode models` includes `<provider>/jai-auto`. Choose **JAI Auto** in the model picker and send a prompt normally. It appears under each connected provider; the entry you choose is only the starting point, not a restriction to that provider. Selecting a regular model again stops automatic routing for subsequent prompts. Use `/reload` if a config change has not loaded.
 
-When a prompt is routed, a `[JAI Auto] routing to <provider>/<model> (<reason>)`
-note appears in the chat before the answer. The note is saved in the session
-history, so later models see it too. Set `"announce": false` to turn it off.
+## What it does
 
-If the chosen model fails (quota exhausted, rate limit, provider error), JAI Auto
-retries the same request on the next compatible model without a new Enter, and
-skips the failed model for `cooldownMinutes` (default 10). The fallback is not
-announced in the chat: a note posted mid-turn would start an extra turn. The
-retry line and the answering model's name show the switch. Retries are capped
-by OpenCode's built-in attempt limit.
+1. At prompt admission, the plugin filters connected chat models by your allow/exclude settings, Desktop toggles, tool and image support, and estimated context needs. It classifies the task as lookup, implementation, or diagnosis from its wording and prefers a fast, balanced, or deep model respectively. A simple continuation can keep the previous compatible model. The choice is announced in the chat as `[JAI Auto] routing to <provider>/<model> (...)` unless `announce` is disabled.
+2. The model can call the **`jai_handoff` tool** when the task changes stage, passing the next stage and its findings. The plugin can then select another model in the same session, preserving the conversation and tool results without another Enter. This is a model tool call, **not** a slash command. If the model never calls it, no automatic mid-task stage change occurs.
+3. When a model fails, the retry hook can choose another compatible model and retry the same request, subject to OpenCode's retry limit. The failed model is put on cooldown (10 minutes by default). A fallback is shown by OpenCode's retry/answer display rather than an extra chat announcement, which would create another turn.
 
-### Choosing which models Auto may use
+The choice is a heuristic, not a quality benchmark. Context estimation counts the new prompt rather than the full session. A queued prompt uses the active selection when delivered.
 
-In OpenCode Desktop, type `/jai` in the prompt (or run **JAI Auto: choose models**
-from the command palette). A dialog lists every connected model, grouped by
-provider. Each provider is a collapsible group (click its name) with a
-count of enabled models and a toggle that switches the whole provider; each model
-has its own toggle. Typing in the filter box expands every match. While **JAI Auto** is the selected model, a pill above the prompt shows
-`Auto · <on>/<total> models`; clicking it opens the same list. The list is also a
-page under **Settings → JAI Auto**. Toggles apply immediately, are stored by the
-plugin, survive restarts, and only affect Auto: the manual model picker keeps
-every model. After installing or updating the plugin, restart OpenCode Desktop
-once so it loads the plugin's GUI. Building the GUI from source needs `npm run build`,
-which writes `gui-experimental.cjs` at the package root (the path OpenCode reads
-for plugins installed from a local directory).
+## Desktop commands and controls
 
-The terminal (CLI/TUI) has no toggle list yet; use the options below there.
+| Action | Result |
+|---|---|
+| Select **JAI Auto** in the model picker | Enables automatic routing for that session's prompts. |
+| `/jai` | Opens the model selection dialog. Search, expand or collapse a provider, toggle one model, or toggle an entire provider. |
+| Click the `Auto · on/total models` pill above the composer | Opens the same model dialog while JAI Auto is selected. The dialog is also in **Settings → JAI Auto**. |
+| `/jai-usage` | Opens the usage panel for all connected providers. |
+| Click the usage indicator in the conversation header, beside the context ring | Opens the same usage panel. Each provider has a **Show at top** toggle: hiding it from the header does **not** hide it from this panel. |
 
-### Provider usage
+The `/jai` and `/jai-usage` slash commands are Desktop GUI actions, not prompts sent to a model. The terminal has no toggle dialog or usage badge; use the configuration options below to restrict models there. Changes in either Desktop dialog save immediately to plugin storage and survive a restart. Turning a model off in `/jai` removes it from **Auto's candidates only**; it remains available for manual selection. Newly connected models start enabled.
 
-In Desktop, the session title row (beside the context ring) lists every connected
-provider with its fullest window, for example `Claude ▬ 89%  Groq ▬ 3%  OpenAI —  OpenCode —`;
-a dash means the provider has reported no numbers. Each provider in the panel has a
-**Show at top** toggle: turned off, it stays in the panel but leaves the header badge. Clicking it, or typing
-`/jai-usage`, opens every provider's windows with their reset times and the last
-quota error. JAI Auto skips a provider while one of its windows is at 98% or more.
+## Provider usage and limits
 
-| Provider | Source | Windows |
-|---|---|---|
-| Claude (`claude-agent`) | Anthropic's plan usage, read with the Claude Code login in `~/.claude/.credentials.json`, every 5 minutes | 5 h, week |
-| Groq and other OpenAI-compatible API keys | `x-ratelimit-*` headers of each response | requests, tokens |
-| OpenAI through a ChatGPT login | Plan percentage read with a Muse login (`~/.codex/auth.json`, ChatGPT usage endpoint every 5 minutes; an expired Codex token is refreshed and written back to that file). Without a Codex login, local OpenCode token counts (rolling 5 h / week) are shown instead | 5 h, week (plan) or local tokens |
-| OpenCode Zen | No percentage reported per response. Local OpenCode token counts (rolling 5 h / week) are shown instead | local tokens |
+The header indicator lists the providers you chose to show, displaying the fullest known window for each. Click it for all reported windows, reset times and last errors. A dash means no usage number is available, **not** that the provider has 0% usage.
 
-Only numbers are stored, in the plugin's storage: no credentials, headers with
-credentials, response bodies or prompts. The Claude token is read for each poll and
-never stored. Set `"claudeUsage": false` in the plugin options to turn the poll off.
-Local token counts are counted from recent OpenCode session messages and are **not**
-the provider's plan percentage; set `"localUsage": false` to turn that counting off.
-Set `"chatgptUsage": false` to turn the ChatGPT/Codex poll off.
+| Provider | Available data |
+|---|---|
+| Claude Agent with an existing Claude Code login | Plan usage for the 5-hour and weekly windows, polled from Anthropic about every five minutes using `~/.claude/.credentials.json`. |
+| Groq and compatible API-key providers | Request/token rate-limit headers when those providers respond. These are **not** necessarily 5-hour or weekly plan limits. |
+| OpenAI with a ChatGPT login | Plan usage for the 5-hour and weekly windows, polled from ChatGPT about every five minutes using a Muse login (`~/.codex/auth.json`); an expired Codex token is refreshed and written back to that file. Without a Codex login, local OpenCode token counts are shown instead. |
+| OpenCode Zen | No per-response plan-limit percentage. Local OpenCode token counts (rolling 5 h / week) are shown instead. |
 
-Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
-`models` lists the only models Auto may use (default: all connected models);
-`exclude` removes models from that set. Neither option hides anything from the
-manual model picker.
+The plugin stores parsed usage numbers and the most recent error, not credentials, response bodies, prompts, or raw headers. The Claude token is used in memory for the poll. You can disable that poll with `claudeUsage: false`. Set `chatgptUsage: false` to turn the ChatGPT/Codex poll off. Local token counts are counted from recent OpenCode session messages and are **not** the provider's plan percentage; set `localUsage: false` to turn that counting off. JAI Auto avoids a provider whose reported window is at least 98% full until it resets; an unknown percentage is not treated as zero. Hiding a provider from the **header** only changes what is displayed, not routing eligibility.
 
-```json
+## Configuration
+
+Add options to the same plugin entry in `opencode.jsonc`:
+
+```jsonc
 {
   "plugins": [{
-    "package": "C:/Git/opencode-auto-router",
+    "package": "C:/path/to/opencode-auto-router",
     "options": {
       "models": ["openai/*", "opencode/*", "groq/*"],
       "exclude": ["openai/gpt-*-nano"],
@@ -101,16 +78,28 @@ manual model picker.
 }
 ```
 
-Planning requests (e.g. `Crie um plano de migração`) and repository or code investigations
-(e.g. `Analyze the codebase`) prefer the `deep` tier, then `balanced`, then `fast`.
-A file lookup such as `Onde fica o código?` still prefers `fast`.
-`profiles` overrides the tier guessed from a model's name (`fast`, `balanced`, `deep`).
-Mark your preferred reasoning models as `deep`; this chooses a model, not a provider-specific reasoning effort setting.
+All options are optional:
 
-Context filtering estimates the new text only, not the entire session.
-Model names supply heuristic performance tiers, not benchmarks.
+| Option | Effect |
+|---|---|
+| `models` | Allow only matching `provider/model` names. Omit it to allow all connected models. Supports case-insensitive `*` wildcards. |
+| `exclude` | Remove matching models from Auto's candidates, including those allowed by `models`. Does not remove them from the manual picker. |
+| `profiles` | Override a model's name-based tier with `fast`, `balanced`, or `deep`. |
+| `cooldownMinutes` | How long to skip a model after a failed attempt; default `10`. Applies to transient errors too. |
+| `announce` | Set to `false` to suppress the routing note at prompt admission; default is on. |
+| `claudeUsage` | Set to `false` to disable polling Claude usage; default is on. |
+| `chatgptUsage` | Set to `false` to disable polling ChatGPT usage with the Codex login; default is on. |
+| `localUsage` | Set to `false` to disable counting local tokens for providers without a percentage; default is on. |
 
-Run `npm test` for routing and hook tests. With OpenCode 2.4.5 installed,
-run `npm run test:integration` for a same-turn handoff between two local HTTP
-providers, a quota fallback and the `exclude` option. Run
-`node integration/handoff.mjs --queue` to also test queued input.
+Planning requests (e.g. `Crie um plano de migração`) and repository or code investigations (e.g. `Analyze the codebase`) prefer the `deep` tier, then `balanced`, then `fast`. A file lookup such as `Onde fica o código?` still prefers `fast`. Mark your preferred reasoning models as `deep` in `profiles`; this chooses a model, not a provider-specific reasoning effort setting.
+
+The Desktop model toggles further restrict the candidates allowed by `models` and `exclude`; they do not override these options. If no compatible enabled model remains, Auto reports an error rather than silently choosing a disabled model.
+
+## Development and verification
+
+```sh
+npm test
+npm run test:integration
+```
+
+The integration suite uses local mock providers to verify a same-turn handoff, a quota fallback and exclusions; it requires an installed OpenCode V2 CLI. To also probe queued prompts, run `node integration/handoff.mjs --queue`. Run `npm run build` after changing the Desktop GUI; its output is `gui-experimental.cjs` at the package root.
