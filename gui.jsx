@@ -56,7 +56,7 @@ export default Plugin.define({
         <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
           <ui.TextInput value={query()} onInput={setQuery} label={ctx.t("filter")} placeholder={ctx.t("filter")} type="search" autofocus />
           <Show when={models().length} fallback={<p>{ctx.t("empty")}</p>}>
-            <div style={{ "max-height": "60vh", overflow: "auto" }}>
+            <div style={{ "max-height": "70vh", "min-height": "50vh", overflow: "auto" }}>
               <For each={groups()}>
                 {([providerID, list]) => (
                   <ui.SettingsSection title={providerID}>
@@ -83,7 +83,7 @@ export default Plugin.define({
     const open = () => {
       refresh();
       ctx.dialogs.open(() => (
-        <ui.Dialog title={ctx.t("title")} description={ctx.t("description")} size="normal">
+        <ui.Dialog title={ctx.t("title")} description={ctx.t("description")} size="large">
           <List />
         </ui.Dialog>
       ));
