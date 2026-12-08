@@ -21,7 +21,9 @@ export default Plugin.define({
       usageDescription: "Plan windows and rate limits, as each provider last reported them. JAI Auto skips a provider whose window is full until it resets.",
       usageCommand: "JAI Auto: provider usage",
       usageEmpty: "No usage reported yet. Numbers appear after a provider answers (Groq and other API-key providers) or once a Claude Code login is found.",
-      usageNone: "no usage data",
+      usageNone: "No numbers yet: they appear after this provider's next answer.",
+      "usageNone.openai": "A ChatGPT login cannot read plan usage, and its answers carry no limits. Only quota errors show here.",
+      "usageNone.opencode": "OpenCode Zen does not report limits with its answers.",
       resets: "resets in {{time}}",
       updated: "updated {{time}} ago",
       lastError: "Last error {{time}} ago: {{message}}",
@@ -40,7 +42,9 @@ export default Plugin.define({
       usageDescription: "Janelas do plano e limites de requisição, como cada provedor informou por último. O JAI Auto pula um provedor com a janela cheia até ela zerar.",
       usageCommand: "JAI Auto: uso dos provedores",
       usageEmpty: "Nenhum uso informado ainda. Os números aparecem depois que um provedor responde (Groq e outros com chave de API) ou quando o login do Claude Code é encontrado.",
-      usageNone: "sem dados de uso",
+      usageNone: "Ainda sem números: aparecem depois da próxima resposta deste provedor.",
+      "usageNone.openai": "O login do ChatGPT não permite ler o uso do plano, e as respostas não trazem limites. Aqui aparecem só os erros de cota.",
+      "usageNone.opencode": "O OpenCode Zen não informa limites nas respostas.",
       resets: "zera em {{time}}",
       updated: "atualizado há {{time}}",
       lastError: "Último erro há {{time}}: {{message}}",
@@ -202,14 +206,14 @@ export default Plugin.define({
     const UsageList = () => (
       <div style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "4px 8px", "max-height": "65vh", overflow: "auto" }}>
         <Show when={usage().length} fallback={<p style={{ opacity: 0.7 }}>{ctx.t("usageEmpty")}</p>}>
-          <For each={usage()}>
+          <For each={ranked()}>
             {entry => (
               <section style={{ "flex-shrink": 0, border: "1px solid color-mix(in srgb, currentColor 14%, transparent)", "border-radius": "10px", padding: "12px 14px", display: "flex", "flex-direction": "column", gap: "10px" }}>
                 <div style={{ display: "flex", "align-items": "baseline", gap: "10px" }}>
                   <span style={{ "font-weight": 600 }}>{label(entry.providerID)}</span>
                   <span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t("updated", { time: span(entry.updatedAt) })}</span>
                 </div>
-                <For each={live(entry.windows)} fallback={<span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t("usageNone")}</span>}>
+                <For each={live(entry.windows)} fallback={<span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t(["openai", "opencode"].includes(entry.providerID) ? `usageNone.${entry.providerID}` : "usageNone")}</span>}>
                   {w => (
                     <div style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
                       <div style={{ display: "flex", "justify-content": "space-between", "font-size": "13px" }}>
@@ -242,40 +246,34 @@ export default Plugin.define({
       ));
     };
 
-    // The provider of the model in use; JAI Auto keeps the routed provider in the picker entry.
-    const focus = screen => {
-      const providerID = screen?.composer?.model?.()?.providerID;
-      const withData = usage().filter(e => live(e.windows).length);
-      return withData.find(e => e.providerID === providerID)
-        ?? withData.reduce((top, e) => (!top || Math.max(...live(e.windows).map(w => w.percent)) > Math.max(...live(top.windows).map(w => w.percent)) ? e : top), undefined);
-    };
+    // Every provider with its fullest live window; providers with numbers first, fullest first.
+    const peak = entry => Math.max(-1, ...live(entry.windows).map(w => w.percent));
+    const ranked = () => [...usage()].sort((x, y) => peak(y) - peak(x));
 
-    const UsageBadge = props => {
-      const entry = () => focus(props.screen);
-      return (
-        <button
-          type="button"
-          title={ctx.t("usageTitle")}
-          onClick={openUsage}
-          style={{ display: "flex", "align-items": "center", gap: "8px", padding: "2px 8px", "border-radius": "6px", border: "none", background: "none", color: "inherit", font: "inherit", "font-size": "12px", cursor: "pointer", opacity: 0.85 }}
-        >
-          <Show when={entry()} fallback={<span>{ctx.t("usageTitle")}</span>}>
-            <span>{label(entry().providerID)}</span>
-            <For each={live(entry().windows).slice(0, 2)}>
-              {w => (
-                <span style={{ display: "flex", "align-items": "center", gap: "4px" }}>
-                  <span style={{ opacity: 0.6 }}>{w.label}</span>
-                  <span style={{ width: "28px" }}><Bar percent={w.percent} /></span>
-                  <span style={{ color: tone(w.percent) }}>{w.percent}%</span>
-                </span>
-              )}
-            </For>
-          </Show>
-        </button>
-      );
-    };
+    const UsageBadge = () => (
+      <button
+        type="button"
+        title={ctx.t("usageTitle")}
+        onClick={openUsage}
+        style={{ display: "flex", "align-items": "center", gap: "12px", padding: "2px 8px", "border-radius": "6px", border: "none", background: "none", color: "inherit", font: "inherit", "font-size": "12px", cursor: "pointer", opacity: 0.85 }}
+      >
+        <Show when={usage().length} fallback={<span>{ctx.t("usageTitle")}</span>}>
+          <For each={ranked()}>
+            {entry => (
+              <span style={{ display: "flex", "align-items": "center", gap: "4px" }} title={live(entry.windows).map(w => `${w.label} ${w.percent}%`).join(" · ")}>
+                <span style={{ opacity: 0.7 }}>{label(entry.providerID)}</span>
+                <Show when={peak(entry) >= 0} fallback={<span style={{ opacity: 0.45 }}>—</span>}>
+                  <span style={{ width: "22px" }}><Bar percent={peak(entry)} /></span>
+                  <span style={{ color: tone(peak(entry)) }}>{peak(entry)}%</span>
+                </Show>
+              </span>
+            )}
+          </For>
+        </Show>
+      </button>
+    );
 
-    ctx.add(Slot, { at: "session.header", order: 10, render: input => <UsageBadge screen={input.screen} /> });
+    ctx.add(Slot, { at: "session.header", order: 10, render: () => <UsageBadge /> });
     ctx.add(Command, () => ({ id: "usage", title: ctx.t("usageCommand"), keywords: "jai usage limits quota", group: ctx.t("title"), section: "model", slash: { name: "jai-usage" }, run: openUsage }));
 
     return () => {

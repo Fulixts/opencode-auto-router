@@ -81,7 +81,9 @@ export default Plugin.define({
       },
       usage: async () => {
         if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
-        return { providers: JSON.parse(JSON.stringify([...usage.values()])) };
+        // Every connected provider, with or without numbers, so the indicator can list them all.
+        const ids = new Set([...owners, ...usage.keys()]);
+        return { providers: JSON.parse(JSON.stringify([...ids].map(id => usage.get(id) ?? { providerID: id, windows: [] }))) };
       },
       toggle: async ({ keys, enabled }) => {
         for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
