@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
 import { JaiAuto } from "./rpc.mjs";
-import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseChatgptWindows } from "./usage.mjs";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows, maxPercent, parseChatgptWindows } from "./usage.mjs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +20,10 @@ function candidate(model, profiles) {
     context: model.limit.input ?? model.limit.context,
     profile: profiles?.[`${model.providerID}/${model.id}`] ?? inferred,
   };
+}
+
+function quotaFamily(id) {
+  return ["opus", "sonnet", "haiku"].find(f => id.toLowerCase().includes(f));
 }
 
 function eligible(model) {
@@ -226,8 +230,8 @@ export default Plugin.define({
       const { model, reason } = chooseModel({
         ...input,
         candidates: data
-          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now))
-          .map(m => candidate(m, ctx.options.profiles)),
+          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now, 98, quotaFamily(m.id)))
+          .map(m => ({ ...candidate(m, ctx.options.profiles), headroom: maxPercent(usage.get(m.providerID), now, quotaFamily(m.id)) })),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
       });

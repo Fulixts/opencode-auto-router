@@ -104,7 +104,17 @@ export function localTokenWindows(messages, now = Date.now()) {
     .filter(([, windows]) => windows.length));
 }
 
+// Highest share used across shared and this family's windows; family-specific windows of other
+// families (e.g. Claude's seven_day_opus) do not count. Undefined when nothing is reported.
+export function maxPercent(entry, now = Date.now(), family) {
+  const families = ["opus", "sonnet", "haiku"];
+  const percents = (entry?.windows ?? [])
+    .filter(w => typeof w.percent === "number" && (!w.resetsAt || Date.parse(w.resetsAt) > now) && !families.some(f => f !== family && w.id?.endsWith(`_${f}`)))
+    .map(w => w.percent);
+  return percents.length ? Math.max(...percents) : undefined;
+}
+
 // A provider is spent when a reported percentage window is (nearly) full and has not reset yet.
-export function exhausted(entry, now = Date.now(), threshold = 98) {
-  return (entry?.windows ?? []).some(w => typeof w.percent === "number" && w.percent >= threshold && (!w.resetsAt || Date.parse(w.resetsAt) > now));
+export function exhausted(entry, now = Date.now(), threshold = 98, family) {
+  return (maxPercent(entry, now, family) ?? -1) >= threshold;
 }

@@ -36,6 +36,31 @@ test("informal regression reports prefer diagnosis over a previous balanced mode
   assert.equal(route("Adicione a versão 0.4.4 ao changelog", options), muse);
 });
 
+test("within the preferred profile, the provider with most quota headroom wins", () => {
+  const busy = { ...deep, providerID: "busy", id: "opus", headroom: 90 };
+  const free = { ...deep, providerID: "free", id: "astra", headroom: 10 };
+  const unknown = { ...deep, providerID: "u", id: "u1" };
+  assert.equal(route("Investigue a regressão", { candidates: [busy, free] }), free);
+  assert.equal(route("Investigue a regressão", { candidates: [busy, unknown] }), unknown);
+  assert.equal(route("Investigue a regressão", { candidates: [unknown, free] }), free);
+  assert.equal(route("Investigue a regressão", { candidates: [busy, free], previous: busy }), busy);
+});
+
+test("review and comparison route to diagnosis; explain routes to lookup", () => {
+  assert.equal(route("Revise este código"), deep);
+  assert.equal(route("Compare essas duas abordagens"), deep);
+  assert.equal(route("Explique como funciona o roteador"), fast);
+  assert.equal(route("Explain how the router works"), fast);
+});
+
+test("implementation requests mentioning sharing or ratings stay implementation; bare explique is lookup", () => {
+  const muse = { ...fast, id: "muse", profile: "balanced" };
+  const options = { candidates: [muse, deep], previous: muse };
+  assert.equal(route("Adicione um botão de compartilhar", options), muse);
+  assert.equal(route("Crie uma tela de avaliações", options), muse);
+  assert.equal(route("Explique o roteador"), fast);
+});
+
 test("continuations retain only a compatible prior model", () => {
   assert.equal(route("Continua!", { previous: deep }), deep);
   assert.equal(route("continua", { previous: fast, needsImage: true }), deep);
