@@ -1,0 +1,9 @@
+{
+  "name": "opencode-auto-router",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./plugin.mjs" },
+  "files": ["plugin.mjs", "router.mjs"],
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@opencode/plugin": "~2.4.5" }
+}
