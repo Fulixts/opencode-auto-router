@@ -19,8 +19,8 @@ jobs:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
-      # npm install, not ci: a lockfile generated on another platform misses optional platform binaries.
-      - run: npm install --no-audit --no-fund
+      # The committed lockfile was generated on Windows and misses Linux optional binaries (npm#4828); install without it.
+      - run: rm -f package-lock.json; npm install --no-audit --no-fund
       - name: Check tag matches package version
         run: node -e 'const v=require("./package.json").version; const t=process.env.GITHUB_REF_NAME.slice(1); if (v!==t) { console.error("package.json", v, "!=", t); process.exit(1); }'
       - run: npm run build

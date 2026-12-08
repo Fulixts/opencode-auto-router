@@ -18,8 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # npm install, not ci: a lockfile generated on another platform misses optional platform binaries.
-      - run: npm install --no-audit --no-fund
+      # The committed lockfile was generated on Windows and misses Linux optional binaries (npm#4828); install without it.
+      - run: rm -f package-lock.json; npm install --no-audit --no-fund
       - run: npm run build
       - name: Check GUI bundle is up to date
         run: git diff --exit-code -- gui-experimental.cjs
