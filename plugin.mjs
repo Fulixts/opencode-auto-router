@@ -22,6 +22,10 @@ function candidate(model, profiles) {
   };
 }
 
+function quotaFamily(id) {
+  return ["opus", "sonnet", "haiku"].find(f => id.toLowerCase().includes(f));
+}
+
 function eligible(model) {
   return model.enabled && model.id !== alias && model.status !== "deprecated" &&
     (model.type ?? "chat") === "chat" && model.capabilities.output.some(type => type.startsWith("text"));
@@ -226,8 +230,8 @@ export default Plugin.define({
       const { model, reason } = chooseModel({
         ...input,
         candidates: data
-          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now))
-          .map(m => ({ ...candidate(m, ctx.options.profiles), headroom: maxPercent(usage.get(m.providerID), now) })),
+          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now, 98, quotaFamily(m.id)))
+          .map(m => ({ ...candidate(m, ctx.options.profiles), headroom: maxPercent(usage.get(m.providerID), now, quotaFamily(m.id)) })),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
       });

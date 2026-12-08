@@ -9,9 +9,10 @@ function inferStage(text) {
   if (/\b(parou de funcionar|nao funciona mais|deixou de funcionar|stopped working|no longer works)\b/u.test(text)) return "diagnosis";
   const study = /\b(analis\w*|analys\w*|analyz\w*|examin\w*|explor\w*|estud\w*|audit\w*)\b/u.test(text);
   if (study && /\b(repo|repos|repositor\w*|codebase|codigo\w*|code|arquitetura|architecture)\b/u.test(text)) return "diagnosis";
-  if (/\b(debug|diagnos\w*|investig\w*|architect\w*|arquitet\w*|regress\w*|review\w*|revis\w*|compar\w*|avali\w*|assess\w*|deadlock|race condition|intermit\w*|root cause|causa raiz)\b/u.test(text)) return "diagnosis";
-  if (/\b(implement\w*|refactor\w*|refator\w*|corrig\w*|crie|create|build|fix|edit\w*|alter\w*|adicion\w*)\b/u.test(text)) return "implementation";
-  if (/\b(find|list\w*|locat\w*|localiz\w*|onde|where|busc\w*|procure|resum\w*|explic\w*|explain\w*|como funciona|how does)\b/u.test(text)) return "lookup";
+  if (/\b(debug|diagnos\w*|investig\w*|architect\w*|arquitet\w*|regress\w*|deadlock|race condition|intermit\w*|root cause|causa raiz)\b/u.test(text)) return "diagnosis";
+  if (/\b(implement\w*|refactor\w*|refator\w*|corrig\w*|crie|create|build|fix|edit\w*|alter\w*|adicion\w*|add)\b/u.test(text)) return "implementation";
+  if (/\b(?:revis(?:ar|e|ando|ou|amos|ais|am)|compar(?:ar|e|es|ing|ed|ando|ou|amos|ais|am)|avali(?:ar|e|ando|ou|amos|ais|am)|review(?:|s|ing|ed)|assess(?:|ing|ed))\b/u.test(text)) return "diagnosis";
+  if (/\b(find|list\w*|locat\w*|localiz\w*|onde|where|busc\w*|procure|resum\w*|explic\w*|expliqu\w*|explain\w*|como funciona|how does)\b/u.test(text)) return "lookup";
   return "implementation";
 }
 

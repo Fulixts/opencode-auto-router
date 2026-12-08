@@ -65,3 +65,12 @@ test("maxPercent takes the highest unreset window and ignores reset or token-onl
   assert.equal(maxPercent(undefined, 1000), undefined);
   assert.equal(exhausted({ windows: [{ percent: 99 }] }, 1000), true);
 });
+
+test("quota families use shared windows plus their own, not another family's", () => {
+  const entry = { windows: claudeWindows({ five_hour: { utilization: 20 }, seven_day_opus: { utilization: 96 }, seven_day_sonnet: { utilization: 30 } }) };
+  assert.equal(maxPercent(entry, 1000, "sonnet"), 30);
+  assert.equal(maxPercent(entry, 1000, "opus"), 96);
+  assert.equal(maxPercent(entry, 1000), 20);
+  assert.equal(exhausted({ windows: [{ percent: 99, id: "seven_day_opus" }] }, 1000, 98, "sonnet"), false);
+  assert.equal(exhausted({ windows: [{ percent: 99, id: "seven_day_opus" }] }, 1000, 98, "opus"), true);
+});
