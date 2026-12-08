@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseChatgptWindows, parseDuration, tokenTotal } from "./usage.mjs";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows, maxPercent, parseChatgptWindows, parseDuration, tokenTotal } from "./usage.mjs";
 
 test("parses rate-limit durations", () => {
   assert.equal(parseDuration("1ms"), 1);
@@ -56,4 +56,12 @@ test("reads ChatGPT plan windows", () => {
   assert.deepEqual(parseChatgptWindows({}), []);
   const placeholder = { "x-codex-primary-used-percent": "0", "x-codex-primary-reset-after-seconds": "0" };
   assert.equal(headerWindows(name => placeholder[name], 0).length, 0);
+});
+
+test("maxPercent takes the highest unreset window and ignores reset or token-only windows", () => {
+  const entry = { windows: [{ percent: 24 }, { percent: 41 }, { percent: 99, resetsAt: new Date(0).toISOString() }, { tokens: 5000 }] };
+  assert.equal(maxPercent(entry, 1000), 41);
+  assert.equal(maxPercent({ windows: [{ tokens: 5000 }] }, 1000), undefined);
+  assert.equal(maxPercent(undefined, 1000), undefined);
+  assert.equal(exhausted({ windows: [{ percent: 99 }] }, 1000), true);
 });

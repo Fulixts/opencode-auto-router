@@ -104,7 +104,15 @@ export function localTokenWindows(messages, now = Date.now()) {
     .filter(([, windows]) => windows.length));
 }
 
+// Highest share used across reported windows that have not reset yet; undefined when nothing is reported.
+export function maxPercent(entry, now = Date.now()) {
+  const percents = (entry?.windows ?? [])
+    .filter(w => typeof w.percent === "number" && (!w.resetsAt || Date.parse(w.resetsAt) > now))
+    .map(w => w.percent);
+  return percents.length ? Math.max(...percents) : undefined;
+}
+
 // A provider is spent when a reported percentage window is (nearly) full and has not reset yet.
 export function exhausted(entry, now = Date.now(), threshold = 98) {
-  return (entry?.windows ?? []).some(w => typeof w.percent === "number" && w.percent >= threshold && (!w.resetsAt || Date.parse(w.resetsAt) > now));
+  return (maxPercent(entry, now) ?? -1) >= threshold;
 }

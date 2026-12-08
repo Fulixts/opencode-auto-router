@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
 import { JaiAuto } from "./rpc.mjs";
-import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseChatgptWindows } from "./usage.mjs";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows, maxPercent, parseChatgptWindows } from "./usage.mjs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -227,7 +227,7 @@ export default Plugin.define({
         ...input,
         candidates: data
           .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now))
-          .map(m => candidate(m, ctx.options.profiles)),
+          .map(m => ({ ...candidate(m, ctx.options.profiles), headroom: maxPercent(usage.get(m.providerID), now) })),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
       });
