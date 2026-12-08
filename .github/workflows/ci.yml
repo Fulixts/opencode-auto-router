@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The committed lockfile was generated on Windows and misses Linux optional binaries (npm#4828); install without it.
+      - run: rm -f package-lock.json; npm install --no-audit --no-fund
+      - run: npm run build
+      - name: Check GUI bundle is up to date
+        run: git diff --exit-code -- gui-experimental.cjs
+      - run: npm test
+      - name: Install OpenCode CLI 2.4.5
+        run: npm install -g @opencode/cli@2.4.5
+      - run: npm run test:integration
