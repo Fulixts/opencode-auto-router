@@ -17,10 +17,15 @@ uses local rules, not a classifier service. It can select another provider's
 Auto entry and dispatch to a real model without opening another session.
 Selecting a real model manually disables routing.
 
-The prototype routes once per incoming prompt. Tool calls and subsequent
-steps of that prompt keep the chosen model. Context filtering currently
-estimates only the new text; it cannot guarantee the existing conversation
-will fit. Model names supply heuristic performance tiers, not benchmarks.
-Queued prompts and handoff between providers inside one turn are not verified.
+The prototype routes at prompt admission. During the turn, the executing model
+can call `jai_handoff` with the next stage and its findings. Local rules choose
+the next model, which receives the same session history, including tool results.
+If the executing model never signals a stage change, it keeps the task.
+Queued prompts inherit the active selection at delivery.
 
-Run `npm test` for the routing and plugin hook tests.
+Context filtering estimates the new text only, not the entire session.
+Model names supply heuristic performance tiers, not benchmarks.
+
+Run `npm test` for routing and hook tests. With OpenCode 2.4.5 installed,
+run `npm run test:integration` for a same-turn handoff between two local HTTP
+providers, or `node integration/handoff.mjs --queue` to also test queued input.

@@ -12,6 +12,7 @@ test("Auto changes providers at admission and resolves a real model for each req
   const session = { model: { providerID: "left", id: "jai-auto" } };
   await plugin.setup({
     options: {},
+    tool: { transform: fn => fn({ add() {} }), hook: (name, fn) => { hooks[name] = fn; } },
     model: {
       list: async () => ({ data: models }),
       transform: fn => fn({

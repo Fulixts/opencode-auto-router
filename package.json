@@ -4,6 +4,6 @@
   "type": "module",
   "exports": { ".": "./plugin.mjs" },
   "files": ["plugin.mjs", "router.mjs"],
-  "scripts": { "test": "node --test" },
+  "scripts": { "test": "node --test", "test:integration": "node integration/handoff.mjs" },
   "dependencies": { "@opencode/plugin": "~2.4.5" }
 }

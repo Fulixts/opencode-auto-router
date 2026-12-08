@@ -40,23 +40,58 @@ export default Plugin.define({
       }
     });
 
-    await ctx.session.hook("prompt", async ({ sessionID, prompt }) => {
+    async function route(sessionID, input) {
       const session = await ctx.session.get({ sessionID });
       const selected = session.model;
       if (selected?.id !== alias || !owners.has(selected.providerID)) return;
       const { data } = await ctx.model.list();
       const { model } = chooseModel({
-        text: prompt.text,
+        ...input,
         candidates: data.filter(m => owners.has(m.providerID) && eligible(m)).map(m => candidate(m, ctx.options.profiles)),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
-        needsImage: prompt.files?.some(f => f.mime?.startsWith("image/") || /^data:image\//i.test(f.uri ?? "")),
-        contextTokens: Math.ceil((prompt.text ?? "").length / 4),
       });
       if (!model) throw new Error("JAI Auto: no compatible connected model.");
       // Core restricts resolve to one provider. Select its alias before dispatch;
       // the session's variant carries the target across continuations and reloads.
       await ctx.session.switchModel({ sessionID, model: { providerID: model.providerID, id: alias, variant: model.id } });
+      return `${model.providerID}/${model.id}`;
+    }
+
+    await ctx.session.hook("prompt", ({ sessionID, prompt, delivery }) => {
+      // Queued input is admitted now but delivered later. Never redirect the active turn for it.
+      if (delivery === "queue") return;
+      return route(sessionID, {
+        text: prompt.text,
+        needsImage: prompt.files?.some(f => f.mime?.startsWith("image/") || /^data:image\//i.test(f.uri ?? "")),
+        contextTokens: Math.ceil((prompt.text ?? "").length / 4),
+      });
+    });
+
+    await ctx.tool.transform(editor => editor.add({
+      name: "jai_handoff",
+      description: "In JAI Auto mode, call once at a change of task stage to route the next step. Include findings the next model should use; continue the task after the handoff.",
+      input: {
+        type: "object",
+        properties: {
+          stage: { type: "string", enum: ["lookup", "diagnosis", "implementation"] },
+          findings: { type: "string" },
+        },
+        required: ["stage", "findings"],
+        additionalProperties: false,
+      },
+      options: { codemode: false },
+      execute: async ({ findings }) => ({ content: findings }),
+    }));
+    await ctx.tool.hook("execute.after", async event => {
+      if (event.tool !== "jai_handoff" || event.status !== "completed") return;
+      const { stage, findings } = event.input;
+      const target = await route(event.sessionID, { stage, text: findings });
+      if (target) event.result.content = `Next stage: ${stage} (${target}). Findings: ${findings}`;
+    });
+    await ctx.session.hook("context", async event => {
+      const { model } = await ctx.session.get({ sessionID: event.sessionID });
+      if (model?.id !== alias || !owners.has(model.providerID)) delete event.tools.jai_handoff;
     });
 
     await ctx.session.hook("experimental.model.resolve", async event => {
