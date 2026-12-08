@@ -71,7 +71,8 @@ export default Plugin.define({
                 {([providerID, list]) => {
                   const on = () => list.filter(m => m.enabled).length;
                   return (
-                    <section style={{ border: line, "border-radius": "10px", overflow: "hidden" }}>
+                    // flex-shrink 0: in the scrolling column, a shrunk group clipped its last rows instead of scrolling.
+                    <section style={{ border: line, "border-radius": "10px", overflow: "hidden", "flex-shrink": 0 }}>
                       <div style={{ display: "flex", "align-items": "center", gap: "12px", padding: "10px 14px" }}>
                         <button
                           type="button"
