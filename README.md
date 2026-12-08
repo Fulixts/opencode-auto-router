@@ -3,16 +3,20 @@ Open-source OpenCode plugin for automatic routing across your connected models.
 
 ## Try the prototype (OpenCode 2.4.5)
 
-Run `npm install` in this checkout. In the project's `opencode.json`, add the
-plugin's absolute file URL to the `plugins` array, for example:
+Run `npm install` in this checkout. To enable the plugin for both Windows
+Desktop and the CLI, add the checkout directory to the existing `plugins`
+array in your global OpenCode config (`~/.config/opencode/opencode.jsonc`).
+For a single project, use its `opencode.json` instead. Example entry:
 
 ```json
 {
-  "plugins": ["file:///C:/Git/opencode-auto-router/plugin.mjs"]
+  "plugins": [{ "package": "C:/Git/opencode-auto-router" }]
 }
 ```
 
-Select **JAI Auto** under a provider, then send a prompt normally. The plugin
+`opencode plugin list` should show `jai-auto`; `opencode models` should list
+`<provider>/jai-auto`. In Desktop, open the model picker, search for
+**JAI Auto**, select it under a provider, then send a prompt normally. The plugin
 uses local rules, not a classifier service. It can select another provider's
 Auto entry and dispatch to a real model without opening another session.
 Selecting a real model manually disables routing.
