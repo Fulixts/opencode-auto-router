@@ -27,9 +27,45 @@ the next model, which receives the same session history, including tool results.
 If the executing model never signals a stage change, it keeps the task.
 Queued prompts inherit the active selection at delivery.
 
+When a prompt is routed, a `[JAI Auto] routing to <provider>/<model> (<reason>)`
+note appears in the chat before the answer. The note is saved in the session
+history, so later models see it too. Set `"announce": false` to turn it off.
+
+If the chosen model fails (quota exhausted, rate limit, provider error), JAI Auto
+retries the same request on the next compatible model without a new Enter, and
+skips the failed model for `cooldownMinutes` (default 10). The fallback is not
+announced in the chat: a note posted mid-turn would start an extra turn. The
+retry line and the answering model's name show the switch. Retries are capped
+by OpenCode's built-in attempt limit.
+
+### Choosing which models Auto may use
+
+Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
+`models` lists the only models Auto may use (default: all connected models);
+`exclude` removes models from that set. Neither option hides anything from the
+manual model picker.
+
+```json
+{
+  "plugins": [{
+    "package": "C:/Git/opencode-auto-router",
+    "options": {
+      "models": ["openai/*", "opencode/*", "groq/*"],
+      "exclude": ["openai/gpt-*-nano"],
+      "profiles": { "openai/gpt-5.5": "deep" },
+      "cooldownMinutes": 10,
+      "announce": true
+    }
+  }]
+}
+```
+
+`profiles` overrides the tier guessed from a model's name (`fast`, `balanced`, `deep`).
+
 Context filtering estimates the new text only, not the entire session.
 Model names supply heuristic performance tiers, not benchmarks.
 
 Run `npm test` for routing and hook tests. With OpenCode 2.4.5 installed,
 run `npm run test:integration` for a same-turn handoff between two local HTTP
-providers, or `node integration/handoff.mjs --queue` to also test queued input.
+providers, a quota fallback and the `exclude` option. Run
+`node integration/handoff.mjs --queue` to also test queued input.

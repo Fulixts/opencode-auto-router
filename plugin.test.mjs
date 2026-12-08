@@ -9,6 +9,7 @@ test("Auto changes providers at admission and resolves a real model for each req
     limit: { context: 4096 },
   }));
   const hooks = {};
+  const notes = [];
   const session = { model: { providerID: "left", id: "jai-auto" } };
   await plugin.setup({
     options: {},
@@ -29,10 +30,17 @@ test("Auto changes providers at admission and resolves a real model for each req
       get: async () => session,
       hook: (name, fn) => { hooks[name] = fn; },
       switchModel: async ({ model }) => { session.model = model; },
+      synthetic: async ({ text }) => { notes.push(text); },
     },
   });
   await hooks.prompt({ sessionID: "s", prompt: { text: "Diagnose this regression" } });
   assert.equal(session.model.providerID, "right");
+  assert.match(notes.at(-1), /routing to right\/opus/);
+  const retry = { sessionID: "s", model: { providerID: "right", id: "opus" }, error: { message: "quota" }, decision: { retry: false } };
+  await hooks.retry(retry);
+  assert.deepEqual(retry.decision, { retry: true, delay: 0 });
+  assert.deepEqual(session.model, { providerID: "left", id: "jai-auto", variant: "mini" });
+  session.model = { providerID: "right", id: "jai-auto", variant: "opus" };
   for (const kind of ["primary", "compaction", "generate", "title"]) {
     const request = { model: session.model, kind };
     await hooks["experimental.model.resolve"](request);

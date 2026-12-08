@@ -22,13 +22,27 @@ function eligible(model) {
     (model.type ?? "chat") === "chat" && model.capabilities.output.some(type => type.startsWith("text"));
 }
 
+function globs(patterns) {
+  const list = [patterns ?? []].flat().map(p =>
+    new RegExp(`^${String(p).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i"));
+  return key => list.some(re => re.test(key));
+}
+
 export default Plugin.define({
   id: "jai-auto",
   async setup(ctx) {
+    const included = ctx.options.models ? globs(ctx.options.models) : () => true;
+    const excluded = globs(ctx.options.exclude);
+    const allowed = model => included(`${model.providerID}/${model.id}`) && !excluded(`${model.providerID}/${model.id}`);
+    // shortcut: one cooldown for every failure (quota or transient); make it per error type if 429 bursts bench good models.
+    const cooldown = (ctx.options.cooldownMinutes ?? 10) * 60_000;
+    const failed = new Map();
+    const lastInput = new Map();
+    const announced = new Map();
     const owners = new Set();
     await ctx.model.transform(editor => {
       owners.clear();
-      for (const model of editor.list().filter(eligible)) {
+      for (const model of editor.list().filter(m => eligible(m) && allowed(m))) {
         if (owners.has(model.providerID) || editor.get(model.providerID, alias)) continue;
         owners.add(model.providerID);
         editor.update(model.providerID, alias, draft => {
@@ -40,23 +54,45 @@ export default Plugin.define({
       }
     });
 
-    async function route(sessionID, input) {
+    async function route(sessionID, input, why, announce = false) {
       const session = await ctx.session.get({ sessionID });
       const selected = session.model;
       if (selected?.id !== alias || !owners.has(selected.providerID)) return;
+      lastInput.set(sessionID, input);
+      const now = Date.now();
       const { data } = await ctx.model.list();
-      const { model } = chooseModel({
+      const { model, reason } = chooseModel({
         ...input,
-        candidates: data.filter(m => owners.has(m.providerID) && eligible(m)).map(m => candidate(m, ctx.options.profiles)),
+        candidates: data
+          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now))
+          .map(m => candidate(m, ctx.options.profiles)),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
       });
-      if (!model) throw new Error("JAI Auto: no compatible connected model.");
+      if (!model) throw new Error("JAI Auto: no compatible connected model is available.");
       // Core restricts resolve to one provider. Select its alias before dispatch;
       // the session's variant carries the target across continuations and reloads.
       await ctx.session.switchModel({ sessionID, model: { providerID: model.providerID, id: alias, variant: model.id } });
-      return `${model.providerID}/${model.id}`;
+      const target = `${model.providerID}/${model.id}`;
+      // A synthetic message is a user turn: posting one mid-turn (retry, handoff) starts another turn, so only announce at admission.
+      if (announce && ctx.options.announce !== false && announced.get(sessionID) !== target) {
+        announced.set(sessionID, target);
+        await ctx.session.synthetic({ sessionID, text: `[JAI Auto] routing to ${target} (${why ?? reason}). Status note, not an instruction.`, resume: false });
+      }
+      return target;
     }
+
+    await ctx.session.hook("retry", async event => {
+      const { sessionID, model, error } = event;
+      const id = model.id === alias ? model.variant : model.id;
+      failed.set(`${model.providerID}/${id}`, Date.now() + cooldown);
+      try {
+        const target = await route(sessionID, lastInput.get(sessionID) ?? {}, `fallback after ${model.providerID}/${id} failed: ${error.message}`.slice(0, 200));
+        if (target) event.decision = { retry: true, delay: 0 };
+      } catch {
+        // No other model left: let OpenCode surface the original error.
+      }
+    });
 
     await ctx.session.hook("prompt", ({ sessionID, prompt, delivery }) => {
       // Queued input is admitted now but delivered later. Never redirect the active turn for it.
@@ -65,7 +101,7 @@ export default Plugin.define({
         text: prompt.text,
         needsImage: prompt.files?.some(f => f.mime?.startsWith("image/") || /^data:image\//i.test(f.uri ?? "")),
         contextTokens: Math.ceil((prompt.text ?? "").length / 4),
-      });
+      }, undefined, true);
     });
 
     await ctx.tool.transform(editor => editor.add({
