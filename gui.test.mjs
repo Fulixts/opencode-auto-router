@@ -6,7 +6,7 @@ import test from "node:test";
 test("Desktop bundle registers /jai, the composer pill and the settings page", async () => {
   const require = createRequire(import.meta.url);
   const solid = require("solid-js");
-  const registries = { Command: "Command", ComposerPill: "ComposerPill", SettingsPage: "SettingsPage" };
+  const registries = { Command: "Command", ComposerPill: "ComposerPill", SettingsPage: "SettingsPage", Slot: "Slot" };
   const stubs = {
     "solid-js": solid,
     "solid-js/web": new Proxy({}, { get: () => () => null }),
@@ -27,19 +27,22 @@ test("Desktop bundle registers /jai, the composer pill and the settings page", a
   const cleanup = definition.setup({
     ui: {},
     t: (key, params) => (params ? `${key}:${params.on}/${params.total}` : key),
-    add: (registry, item) => { added[registry] = typeof item === "function" ? item() : item; },
+    add: (registry, item) => { (added[registry] ??= []).push(typeof item === "function" ? item() : item); },
     dialogs: { open: () => {} },
     client: { rpc: () => ({
       models: async () => ({ models }),
       toggle: async input => { toggled.push(input); return {}; },
+      usage: async () => ({ providers: [] }),
       events: { on: () => () => {} },
     }) },
   });
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(added.Command.slash.name, "jai");
+  assert.deepEqual(added.Command.map(c => c.slash.name), ["jai", "jai-usage"]);
+  assert.equal(added.Slot[0].at, "session.header");
   assert.equal(typeof cleanup, "function");
-  const pill = model => added.ComposerPill.show({ screen: { composer: { model: () => model } } });
+  const pill = model => added.ComposerPill[0].show({ screen: { composer: { model: () => model } } });
   assert.equal(pill({ providerID: "a", modelID: "x" }), undefined);
   assert.equal(pill({ providerID: "a", modelID: "jai-auto" }).label, "pill:1/2");
-  assert.equal(added.SettingsPage.id, "jai-auto");
+  assert.equal(added.SettingsPage[0].id, "jai-auto");
+  cleanup();
 });

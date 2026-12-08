@@ -40,7 +40,7 @@ async function provider(id, model) {
 }
 
 try {
-  const options = { profiles: { "jai-left/alpha": "deep", "jai-right/beta": "fast" } };
+  const options = { profiles: { "jai-left/alpha": "deep", "jai-right/beta": "fast" }, claudeUsage: false };
   if (exclude) options.exclude = ["jai-left/*"];
   await writeFile(path.join(directory, "opencode.json"), JSON.stringify({
     policies: [

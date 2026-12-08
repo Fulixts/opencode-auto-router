@@ -1,6 +1,10 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
 import { JaiAuto } from "./rpc.mjs";
+import { claudeWindows, exhausted, headerWindows } from "./usage.mjs";
+import { readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 const alias = "jai-auto";
 
@@ -44,6 +48,9 @@ export default Plugin.define({
     const lastInput = new Map();
     const announced = new Map();
     const owners = new Set();
+    const usage = new Map(Object.entries((await ctx.storage.get("usage")) ?? {}));
+    // Drop the raw header dumps an earlier diagnostic build stored.
+    for (const { key } of (await ctx.storage.scan?.({ prefix: "capture/" }))?.entries ?? []) await ctx.storage.remove(key);
     await ctx.model.transform(editor => {
       owners.clear();
       // Toggles only change routing candidates, so the picker entries need no reload when they flip.
@@ -72,7 +79,10 @@ export default Plugin.define({
           })),
         };
       },
-      capture: async () => ({ entries: (await ctx.storage.scan({ prefix: "capture/" })).entries.map(e => e.value) }),
+      usage: async () => {
+        if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
+        return { providers: JSON.parse(JSON.stringify([...usage.values()])) };
+      },
       toggle: async ({ keys, enabled }) => {
         for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
         await ctx.storage.set("disabled", [...disabled]);
@@ -81,30 +91,37 @@ export default Plugin.define({
       },
     });
 
-    // Usage capture: keep only limit-related header names/values and rate-limit socket frames, never bodies or prompts.
-    const limitHeader = /rate.?limit|ratelimit|quota|usage|reset|retry-after|codex|unified|primary|secondary|credits|plan/i;
-    const secretHeader = /auth|cookie|key|token|session/i;
-    async function capture(model, data) {
-      try {
-        const key = `capture/${model.providerID}`;
-        const prev = (await ctx.storage.get(key)) ?? {};
-        await ctx.storage.set(key, { ...prev, providerID: model.providerID, model: model.id, time: new Date().toISOString(), ...data });
-      } catch {
-        // Diagnostics must never break a model request.
-      }
+    // Usage: OpenAI-style rate-limit headers from any provider, Claude's plan windows from Anthropic.
+    // Only numbers are kept: never headers with credentials, bodies or prompts.
+    async function saveUsage(providerID, patch) {
+      usage.set(providerID, { ...usage.get(providerID), providerID, updatedAt: new Date().toISOString(), ...patch });
+      await ctx.storage.set("usage", Object.fromEntries(usage));
+      await registration.events.emit("usage", {});
     }
     await ctx.session.hook("http.response", async event => {
-      const headers = {};
-      for (const [name, value] of event.response.headers) {
-        if (limitHeader.test(name) && !secretHeader.test(name)) headers[name] = value;
+      const windows = headerWindows(name => event.response.headers.get(name));
+      if (windows.length) await saveUsage(event.model.providerID, { windows }).catch(() => {});
+    });
+    let claudeCheckedAt = 0;
+    async function pollClaude() {
+      claudeCheckedAt = Date.now();
+      try {
+        // Claude Agent signs in through Claude Code; its login file holds the OAuth token. It stays in memory.
+        const file = JSON.parse(await readFile(path.join(os.homedir(), ".claude", ".credentials.json"), "utf8"));
+        const token = file.claudeAiOauth?.accessToken;
+        if (!token) return;
+        const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
+          headers: { authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20" },
+        });
+        if (res.ok) await saveUsage("claude-agent", { windows: claudeWindows(await res.json()) });
+      } catch {
+        // No Claude Code login, or Anthropic unreachable: keep the last known numbers.
       }
-      const url = new URL(event.request.url);
-      await capture(event.model, { status: event.response.status, endpoint: `${url.host}${url.pathname}`, headers });
-    });
-    await ctx.session.hook("experimental.ws.receive", async event => {
-      if (!/"type"\s*:\s*"[^"]*(rate.?limit|usage_limit|quota)/i.test(event.frame) || event.frame.length > 4000) return;
-      await capture(event.model, { frame: event.frame });
-    });
+    }
+    // claudeUsage: false turns the Anthropic poll off (tests, or people who do not want it).
+    const timer = ctx.options.claudeUsage === false ? undefined : setInterval(pollClaude, 5 * 60_000);
+    if (timer) void pollClaude();
+    timer?.unref?.();
 
     async function route(sessionID, input, why, announce = false) {
       const session = await ctx.session.get({ sessionID });
@@ -116,7 +133,7 @@ export default Plugin.define({
       const { model, reason } = chooseModel({
         ...input,
         candidates: data
-          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now))
+          .filter(m => owners.has(m.providerID) && eligible(m) && allowed(m) && !(failed.get(`${m.providerID}/${m.id}`) > now) && !exhausted(usage.get(m.providerID), now))
           .map(m => candidate(m, ctx.options.profiles)),
         previous: { providerID: selected.providerID, id: selected.variant },
         needsTools: true,
@@ -138,6 +155,7 @@ export default Plugin.define({
       const { sessionID, model, error } = event;
       const id = model.id === alias ? model.variant : model.id;
       failed.set(`${model.providerID}/${id}`, Date.now() + cooldown);
+      await saveUsage(model.providerID, { lastError: { model: id, message: String(error.message).slice(0, 200), time: new Date().toISOString() } }).catch(() => {});
       try {
         const target = await route(sessionID, lastInput.get(sessionID) ?? {}, `fallback after ${model.providerID}/${id} failed: ${error.message}`.slice(0, 200));
         if (target) event.decision = { retry: true, delay: 0 };
@@ -191,5 +209,6 @@ export default Plugin.define({
       if (!target) throw new Error(`JAI Auto: selected model unavailable on ${providerID}.`);
       event.model = { providerID, id: target.id };
     });
+    return () => clearInterval(timer);
   },
 });

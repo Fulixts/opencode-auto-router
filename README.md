@@ -55,6 +55,24 @@ for plugins installed from a local directory).
 
 The terminal (CLI/TUI) has no toggle list yet; use the options below there.
 
+### Provider usage
+
+In Desktop, the session title row (beside the context ring) shows the usage of the
+provider in use, for example `Claude 5h ▬ 6% week ▬ 89%`. Clicking it, or typing
+`/jai-usage`, opens every provider's windows with their reset times and the last
+quota error. JAI Auto skips a provider while one of its windows is at 98% or more.
+
+| Provider | Source | Windows |
+|---|---|---|
+| Claude (`claude-agent`) | Anthropic's plan usage, read with the Claude Code login in `~/.claude/.credentials.json`, every 5 minutes | 5 h, week |
+| Groq and other OpenAI-compatible API keys | `x-ratelimit-*` headers of each response | requests, tokens |
+| OpenAI through a ChatGPT login | Not available: its token cannot read plan usage and responses carry no limits | last quota error only |
+| OpenCode Zen | Not reported per response | — |
+
+Only numbers are stored, in the plugin's storage: no credentials, headers with
+credentials, response bodies or prompts. The Claude token is read for each poll and
+never stored. Set `"claudeUsage": false` in the plugin options to turn the poll off.
+
 Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
 `models` lists the only models Auto may use (default: all connected models);
 `exclude` removes models from that set. Neither option hides anything from the

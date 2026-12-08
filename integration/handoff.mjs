@@ -49,7 +49,7 @@ async function provider(id, model) {
 try {
   await writeFile(path.join(directory, "sample.txt"), evidence);
   const profiles = { "jai-left/alpha": "deep", "jai-right/beta": "fast" };
-  const plugins = [{ package: fileURLToPath(new URL("../", import.meta.url)).replaceAll("\\", "/"), options: { profiles } }];
+  const plugins = [{ package: fileURLToPath(new URL("../", import.meta.url)).replaceAll("\\", "/"), options: { profiles, claudeUsage: false } }];
   if (queue) {
     // Directory plugin layout, with the same installed SDK as the project.
     const fixture = path.join(directory, ".opencode/plugins/queue-probe");
