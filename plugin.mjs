@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
 import { JaiAuto } from "./rpc.mjs";
-import { claudeWindows, exhausted, headerWindows } from "./usage.mjs";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows } from "./usage.mjs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -83,8 +83,9 @@ export default Plugin.define({
       },
       usage: async () => {
         if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
+        if (ctx.options.localUsage !== false) await pollLocalUsage();
         // Every connected provider, with or without numbers, so the indicator can list them all.
-        const ids = new Set([...owners, ...usage.keys()]);
+        const ids = new Set(owners);
         return { providers: JSON.parse(JSON.stringify([...ids].map(id => ({ providerID: id, windows: [], ...usage.get(id), shown: !hiddenUsage.has(id) })))) };
       },
       showUsage: async ({ providerID, shown }) => {
@@ -112,6 +113,36 @@ export default Plugin.define({
       const windows = headerWindows(name => event.response.headers.get(name));
       if (windows.length) await saveUsage(event.model.providerID, { windows }).catch(() => {});
     });
+    // Local token counts for providers with no reported percentage. Throttled: the GUI refreshes
+    // usage every minute, and scanning recent sessions is only needed occasionally.
+    let localCheckedAt = 0;
+    async function pollLocalUsage() {
+      const now = Date.now();
+      if (now - localCheckedAt < 60_000 || !ctx.session.list || !ctx.session.context) return;
+      localCheckedAt = now;
+      try {
+        const listed = await ctx.session.list({ limit: 100, order: "desc" });
+        const combined = new Map();
+        for (const session of listed?.data ?? listed ?? []) {
+          const updated = typeof session?.time?.updated === "number" ? session.time.updated : Date.parse(session?.time?.updated ?? "");
+          if (Number.isFinite(updated) && updated < now - 7 * 86_400_000) continue;
+          const messages = await ctx.session.context({ sessionID: session.id }).catch(() => []);
+          for (const [providerID, windows] of localTokenWindows(messages?.data ?? messages, now)) {
+            if (!owners.has(providerID)) continue;
+            const acc = combined.get(providerID) ?? new Map();
+            for (const w of windows) acc.set(w.id, (acc.get(w.id) ?? 0) + w.tokens);
+            combined.set(providerID, acc);
+          }
+        }
+        for (const [providerID, acc] of combined) {
+          if (usage.get(providerID)?.windows?.some(w => typeof w.percent === "number")) continue;
+          const windows = [...acc].map(([id, tokens]) => ({ id, label: id === "local_5h" ? "5h · local" : "week · local", tokens }));
+          if (windows.length) await saveUsage(providerID, { windows }).catch(() => {});
+        }
+      } catch {
+        // Session history unavailable in this host: keep the last known numbers.
+      }
+    }
     let claudeCheckedAt = 0;
     async function pollClaude() {
       claudeCheckedAt = Date.now();

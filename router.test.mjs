@@ -12,6 +12,17 @@ test("classifies locally and changes providers at an explicit stage boundary", (
   assert.equal(route("Onde fica o arquivo?", { stage: "diagnosis", previous: fast }), deep);
 });
 
+test("planning and code investigation prefer deep models over balanced implementation", () => {
+  const balanced = { ...fast, id: "general", profile: "balanced" };
+  const candidates = [balanced, fast, deep];
+  for (const prompt of ["Crie um plano de migração", "Faça o planejamento", "Plan the implementation", "Analise o repositório", "Explore the codebase"]) {
+    assert.equal(route(prompt, { candidates }), deep, prompt);
+  }
+  assert.equal(route("Onde fica o código?", { candidates }), fast);
+  assert.equal(route("Adicione um botão", { candidates }), balanced);
+  assert.equal(route("Analise o código", { candidates: [fast, balanced] }), balanced);
+});
+
 test("continuations retain only a compatible prior model", () => {
   assert.equal(route("Continua!", { previous: deep }), deep);
   assert.equal(route("continua", { previous: fast, needsImage: true }), deep);

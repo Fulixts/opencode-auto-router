@@ -68,12 +68,14 @@ quota error. JAI Auto skips a provider while one of its windows is at 98% or mor
 |---|---|---|
 | Claude (`claude-agent`) | Anthropic's plan usage, read with the Claude Code login in `~/.claude/.credentials.json`, every 5 minutes | 5 h, week |
 | Groq and other OpenAI-compatible API keys | `x-ratelimit-*` headers of each response | requests, tokens |
-| OpenAI through a ChatGPT login | Not available: its token cannot read plan usage and responses carry no limits | last quota error only |
-| OpenCode Zen | Not reported per response | — |
+| OpenAI through a ChatGPT login | No plan percentage: its token cannot read plan usage and responses carry no limits. Local OpenCode token counts (rolling 5 h / week) are shown instead; a quota error appears when one happens | local tokens, last quota error |
+| OpenCode Zen | No percentage reported per response. Local OpenCode token counts (rolling 5 h / week) are shown instead | local tokens |
 
 Only numbers are stored, in the plugin's storage: no credentials, headers with
 credentials, response bodies or prompts. The Claude token is read for each poll and
 never stored. Set `"claudeUsage": false` in the plugin options to turn the poll off.
+Local token counts are counted from recent OpenCode session messages and are **not**
+the provider's plan percentage; set `"localUsage": false` to turn that counting off.
 
 Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
 `models` lists the only models Auto may use (default: all connected models);
@@ -95,7 +97,11 @@ manual model picker.
 }
 ```
 
+Planning requests (e.g. `Crie um plano de migração`) and repository or code investigations
+(e.g. `Analyze the codebase`) prefer the `deep` tier, then `balanced`, then `fast`.
+A file lookup such as `Onde fica o código?` still prefers `fast`.
 `profiles` overrides the tier guessed from a model's name (`fast`, `balanced`, `deep`).
+Mark your preferred reasoning models as `deep`; this chooses a model, not a provider-specific reasoning effort setting.
 
 Context filtering estimates the new text only, not the entire session.
 Model names supply heuristic performance tiers, not benchmarks.

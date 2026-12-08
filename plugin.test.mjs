@@ -32,6 +32,11 @@ test("Auto changes providers at admission and resolves a real model for each req
     },
     session: {
       get: async () => session,
+      list: async () => ({ data: [{ id: "s", time: { updated: Date.now() } }] }),
+      context: async () => [
+        { type: "assistant", model: { providerID: "left", id: "mini" }, tokens: { input: 1000, output: 500, reasoning: 100, cache: { read: 400, write: 0 } }, time: { created: Date.now() - 3_600_000 } },
+        { type: "assistant", model: { providerID: "right", id: "opus" }, tokens: { input: 3000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: Date.now() - 6 * 86_400_000 } },
+      ],
       hook: (name, fn) => { hooks[name] = fn; },
       switchModel: async ({ model }) => { session.model = model; },
       synthetic: async ({ text }) => { notes.push(text); },
@@ -56,6 +61,9 @@ test("Auto changes providers at admission and resolves a real model for each req
   assert.deepEqual(listed.map(m => [m.key, m.enabled]), [["left/mini", true], ["right/opus", true]]);
   await rpcImpl.toggle({ keys: ["left/mini"], enabled: false });
   assert.deepEqual(stored.disabled, ["left/mini"]);
+  const providers = (await rpcImpl.usage({})).providers;
+  assert.deepEqual(providers.find(p => p.providerID === "left").windows.map(w => [w.id, w.tokens]), [["local_5h", 2000], ["local_week", 2000]]);
+  assert.deepEqual(providers.find(p => p.providerID === "right").windows.map(w => [w.id, w.tokens]), [["local_week", 3000]]);
   session.model = { providerID: "left", id: "jai-auto", variant: "mini" };
   await assert.rejects(hooks.prompt({ sessionID: "s", prompt: { text: "list files" } }), /no compatible/);
   session.model = { providerID: "left", id: "mini" };
