@@ -23,6 +23,19 @@ test("planning and code investigation prefer deep models over balanced implement
   assert.equal(route("Analise o código", { candidates: [fast, balanced] }), balanced);
 });
 
+test("informal regression reports prefer diagnosis over a previous balanced model", () => {
+  const muse = { ...fast, id: "muse", profile: "balanced" };
+  const options = { candidates: [muse, deep], previous: muse };
+  for (const prompt of [
+    "Na versão 0.4.4 parou de funcionar o modo online. Na versão 0.4.0 eu tava conseguindo jogar numa boa. Depois do buiild ele não funciona mais.",
+    "Corrige o login, não funciona mais depois da atualização",
+    "After the update the online mode stopped working",
+  ]) {
+    assert.equal(route(prompt, options), deep, prompt);
+  }
+  assert.equal(route("Adicione a versão 0.4.4 ao changelog", options), muse);
+});
+
 test("continuations retain only a compatible prior model", () => {
   assert.equal(route("Continua!", { previous: deep }), deep);
   assert.equal(route("continua", { previous: fast, needsImage: true }), deep);
