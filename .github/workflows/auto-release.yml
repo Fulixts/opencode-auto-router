@@ -43,15 +43,47 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898280+github-actions[bot]@users.noreply.github.com"
-          git checkout -- package-lock.json gui-experimental.cjs
-          npm version patch --no-git-tag-version
-          VERSION=$(node -p "require('./package.json').version")
-          git add package.json package-lock.json
-          git commit -m "chore: release v$VERSION [skip ci]"
-          git tag "v$VERSION"
-          git push origin HEAD:main
-          git push origin "v$VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          validate() {
+            rm -f package-lock.json
+            npm install --no-audit --no-fund
+            npm run build
+            git diff --exit-code -- gui-experimental.cjs
+            npm test
+            npm run test:integration
+          }
+          # Another merge can advance main while the checks above run; refresh, re-validate and retry
+          # instead of failing the push and silently losing that merge's release.
+          for attempt in 1 2 3 4 5; do
+            VERSION=""
+            git fetch origin --tags --force
+            if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+              echo "::notice::main advanced while checks ran; refreshing to origin/main and re-validating (attempt $attempt)"
+              git reset --hard origin/main
+              validate
+            fi
+            git checkout -- package-lock.json gui-experimental.cjs
+            npm version patch --no-git-tag-version
+            VERSION=$(node -p "require('./package.json').version")
+            if [ -n "$(git tag -l "v$VERSION")" ]; then
+              echo "::notice::tag v$VERSION already exists; refreshing and retrying"
+              git reset --hard origin/main
+              continue
+            fi
+            git add package.json package-lock.json
+            git commit -q -m "chore: release v$VERSION [skip ci]"
+            git tag "v$VERSION"
+            if git push origin HEAD:main && git push origin "v$VERSION"; then
+              echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            echo "::warning::push rejected on attempt $attempt; main may have advanced. Retrying from latest origin/main."
+            git reset --hard origin/main
+            git tag -d "v$VERSION" || true
+            if [ "$attempt" = "5" ]; then
+              echo "::error::could not push the release after 5 attempts"
+              exit 1
+            fi
+          done
       - name: Check npm token
         id: token
         env:
