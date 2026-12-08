@@ -72,12 +72,38 @@ export default Plugin.define({
           })),
         };
       },
+      capture: async () => ({ entries: (await ctx.storage.scan({ prefix: "capture/" })).entries.map(e => e.value) }),
       toggle: async ({ keys, enabled }) => {
         for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
         await ctx.storage.set("disabled", [...disabled]);
         await registration.events.emit("changed", {});
         return {};
       },
+    });
+
+    // Usage capture: keep only limit-related header names/values and rate-limit socket frames, never bodies or prompts.
+    const limitHeader = /rate.?limit|ratelimit|quota|usage|reset|retry-after|codex|unified|primary|secondary|credits|plan/i;
+    const secretHeader = /auth|cookie|key|token|session/i;
+    async function capture(model, data) {
+      try {
+        const key = `capture/${model.providerID}`;
+        const prev = (await ctx.storage.get(key)) ?? {};
+        await ctx.storage.set(key, { ...prev, providerID: model.providerID, model: model.id, time: new Date().toISOString(), ...data });
+      } catch {
+        // Diagnostics must never break a model request.
+      }
+    }
+    await ctx.session.hook("http.response", async event => {
+      const headers = {};
+      for (const [name, value] of event.response.headers) {
+        if (limitHeader.test(name) && !secretHeader.test(name)) headers[name] = value;
+      }
+      const url = new URL(event.request.url);
+      await capture(event.model, { status: event.response.status, endpoint: `${url.host}${url.pathname}`, headers });
+    });
+    await ctx.session.hook("experimental.ws.receive", async event => {
+      if (!/"type"\s*:\s*"[^"]*(rate.?limit|usage_limit|quota)/i.test(event.frame) || event.frame.length > 4000) return;
+      await capture(event.model, { frame: event.frame });
     });
 
     async function route(sessionID, input, why, announce = false) {

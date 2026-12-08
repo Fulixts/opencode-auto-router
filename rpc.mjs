@@ -31,6 +31,11 @@ export const JaiAuto = Rpc.define({
       },
       output: empty,
     },
+    // Diagnostic: the last rate-limit headers/frames seen per provider, to learn each provider's format.
+    capture: {
+      input: empty,
+      output: { type: "object", properties: { entries: { type: "array", items: { type: "object" } } }, required: ["entries"] },
+    },
   },
   events: { changed: { schema: empty } },
 });
