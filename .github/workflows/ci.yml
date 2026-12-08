@@ -18,7 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # npm install, not ci: a lockfile generated on another platform misses optional platform binaries.
+      - run: npm install --no-audit --no-fund
       - run: npm run build
       - name: Check GUI bundle is up to date
         run: git diff --exit-code -- gui-experimental.cjs
