@@ -42,8 +42,9 @@ by OpenCode's built-in attempt limit.
 
 In OpenCode Desktop, type `/jai` in the prompt (or run **JAI Auto: choose models**
 from the command palette). A dialog lists every connected model, grouped by
-provider, with a toggle for each, a filter box and **All on** / **All off** per
-provider. While **JAI Auto** is the selected model, a pill above the prompt shows
+provider. Each provider is a collapsible group (click its name) with a
+count of enabled models and a toggle that switches the whole provider; each model
+has its own toggle. Typing in the filter box expands every match. While **JAI Auto** is the selected model, a pill above the prompt shows
 `Auto · <on>/<total> models`; clicking it opens the same list. The list is also a
 page under **Settings → JAI Auto**. Toggles apply immediately, are stored by the
 plugin, survive restarts, and only affect Auto: the manual model picker keeps

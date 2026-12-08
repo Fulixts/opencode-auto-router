@@ -13,8 +13,8 @@ export default Plugin.define({
       description: "Models JAI Auto may route to. Turning one off hides it from Auto only, not from the model picker.",
       command: "JAI Auto: choose models",
       filter: "Filter models",
-      allOn: "All on",
-      allOff: "All off",
+      allOn: "All models of this provider",
+      count: "{{on}}/{{total}} on",
       empty: "No connected models.",
       pill: "Auto · {{on}}/{{total}} models",
     },
@@ -23,8 +23,8 @@ export default Plugin.define({
       description: "Modelos que o JAI Auto pode usar. Desligar um modelo tira ele só do Auto, não do seletor de modelos.",
       command: "JAI Auto: escolher modelos",
       filter: "Filtrar modelos",
-      allOn: "Ligar todos",
-      allOff: "Desligar todos",
+      allOn: "Todos os modelos deste provedor",
+      count: "{{on}}/{{total}} ligados",
       empty: "Nenhum modelo conectado.",
       pill: "Auto · {{on}}/{{total}} modelos",
     },
@@ -52,27 +52,55 @@ export default Plugin.define({
         }
         return [...byProvider];
       });
+      // Providers start collapsed; a filter shows every match expanded.
+      const [open, setOpen] = createSignal(new Set());
+      const expanded = providerID => query().trim() !== "" || open().has(providerID);
+      const flip = providerID => setOpen(prev => {
+        const next = new Set(prev);
+        next.has(providerID) ? next.delete(providerID) : next.add(providerID);
+        return next;
+      });
+      const line = "1px solid color-mix(in srgb, currentColor 14%, transparent)";
+      const muted = { opacity: 0.6, "font-size": "12px" };
       return (
-        <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
+        <div style={{ display: "flex", "flex-direction": "column", gap: "16px", padding: "4px 8px" }}>
           <ui.TextInput value={query()} onInput={setQuery} label={ctx.t("filter")} placeholder={ctx.t("filter")} type="search" autofocus />
-          <Show when={models().length} fallback={<p>{ctx.t("empty")}</p>}>
-            <div style={{ "max-height": "70vh", "min-height": "50vh", overflow: "auto" }}>
+          <Show when={models().length} fallback={<p style={muted}>{ctx.t("empty")}</p>}>
+            <div style={{ "max-height": "65vh", "min-height": "45vh", overflow: "auto", display: "flex", "flex-direction": "column", gap: "10px", "padding-right": "4px" }}>
               <For each={groups()}>
-                {([providerID, list]) => (
-                  <ui.SettingsSection title={providerID}>
-                    <div style={{ display: "flex", gap: "8px", "justify-content": "flex-end" }}>
-                      <ui.Button size="small" variant="ghost" onClick={() => toggle(list.map(m => m.key), true)}>{ctx.t("allOn")}</ui.Button>
-                      <ui.Button size="small" variant="ghost" onClick={() => toggle(list.map(m => m.key), false)}>{ctx.t("allOff")}</ui.Button>
-                    </div>
-                    <For each={list}>
-                      {m => (
-                        <ui.SettingsRow id={m.key} title={m.name} description={`${m.key} · ${m.profile}`}>
-                          <ui.Switch label={m.key} hideLabel checked={m.enabled} onChange={on => toggle([m.key], on)} />
-                        </ui.SettingsRow>
-                      )}
-                    </For>
-                  </ui.SettingsSection>
-                )}
+                {([providerID, list]) => {
+                  const on = () => list.filter(m => m.enabled).length;
+                  return (
+                    <section style={{ border: line, "border-radius": "10px", overflow: "hidden" }}>
+                      <div style={{ display: "flex", "align-items": "center", gap: "12px", padding: "10px 14px" }}>
+                        <button
+                          type="button"
+                          aria-expanded={expanded(providerID)}
+                          onClick={() => flip(providerID)}
+                          style={{ flex: 1, display: "flex", "align-items": "center", gap: "10px", background: "none", border: "none", padding: 0, color: "inherit", font: "inherit", cursor: "pointer", "text-align": "left" }}
+                        >
+                          <span style={{ display: "inline-block", width: "12px", transition: "transform 150ms ease", transform: expanded(providerID) ? "rotate(90deg)" : "none" }}>›</span>
+                          <span style={{ "font-weight": 600 }}>{providerID}</span>
+                          <span style={muted}>{ctx.t("count", { on: on(), total: list.length })}</span>
+                        </button>
+                        <ui.Switch label={ctx.t("allOn")} hideLabel checked={on() === list.length} onChange={value => toggle(list.map(m => m.key), value)} />
+                      </div>
+                      <Show when={expanded(providerID)}>
+                        <For each={list}>
+                          {m => (
+                            <div style={{ display: "flex", "align-items": "center", gap: "16px", padding: "10px 14px 10px 36px", "border-top": line }}>
+                              <div style={{ flex: 1, "min-width": 0, display: "flex", "flex-direction": "column", gap: "2px" }}>
+                                <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{m.name}</span>
+                                <span style={{ ...muted, overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{`${m.key} · ${m.profile}`}</span>
+                              </div>
+                              <ui.Switch label={m.key} hideLabel checked={m.enabled} onChange={value => toggle([m.key], value)} />
+                            </div>
+                          )}
+                        </For>
+                      </Show>
+                    </section>
+                  );
+                }}
               </For>
             </div>
           </Show>
