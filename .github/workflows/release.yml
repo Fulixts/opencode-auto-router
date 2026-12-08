@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - name: Check tag matches package version
+        run: node -e 'const v=require("./package.json").version; const t=process.env.GITHUB_REF_NAME.slice(1); if (v!==t) { console.error("package.json", v, "!=", t); process.exit(1); }'
+      - run: npm run build
+      - name: Check GUI bundle is up to date
+        run: git diff --exit-code -- gui-experimental.cjs
+      - run: npm test
+      - name: Install OpenCode CLI 2.4.5
+        run: npm install -g @opencode/cli@2.4.5
+      - run: npm run test:integration
+      - name: Check npm token
+        id: token
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::NPM_TOKEN secret not set; skipping npm publish (set it in repo Settings > Secrets to enable publishing)"
+          fi
+      - name: Publish to npm
+        if: steps.token.outputs.has == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "opencode-auto-router $GITHUB_REF_NAME" --generate-notes
