@@ -36,6 +36,16 @@ export const JaiAuto = Rpc.define({
       input: empty,
       output: { type: "object", properties: { providers: { type: "array", items: { type: "object" } } }, required: ["providers"] },
     },
+    // Whether a provider appears in the header badge (it always appears in the usage panel).
+    showUsage: {
+      input: {
+        type: "object",
+        properties: { providerID: { type: "string" }, shown: { type: "boolean" } },
+        required: ["providerID", "shown"],
+        additionalProperties: false,
+      },
+      output: empty,
+    },
   },
   events: { changed: { schema: empty }, usage: { schema: empty } },
 });

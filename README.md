@@ -59,7 +59,8 @@ The terminal (CLI/TUI) has no toggle list yet; use the options below there.
 
 In Desktop, the session title row (beside the context ring) lists every connected
 provider with its fullest window, for example `Claude ▬ 89%  Groq ▬ 3%  OpenAI —  OpenCode —`;
-a dash means the provider has reported no numbers. Clicking it, or typing
+a dash means the provider has reported no numbers. Each provider in the panel has a
+**Show at top** toggle: turned off, it stays in the panel but leaves the header badge. Clicking it, or typing
 `/jai-usage`, opens every provider's windows with their reset times and the last
 quota error. JAI Auto skips a provider while one of its windows is at 98% or more.
 

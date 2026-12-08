@@ -28,6 +28,7 @@ export default Plugin.define({
       updated: "updated {{time}} ago",
       lastError: "Last error {{time}} ago: {{message}}",
       now: "now",
+      showTop: "Show at top",
     },
     "pt-BR": {
       title: "JAI Auto",
@@ -49,6 +50,7 @@ export default Plugin.define({
       updated: "atualizado há {{time}}",
       lastError: "Último erro há {{time}}: {{message}}",
       now: "agora",
+      showTop: "Mostrar no topo",
     },
   },
   setup(ctx) {
@@ -181,6 +183,10 @@ export default Plugin.define({
     const [usage, setUsage] = createSignal([]);
     const [now, setNow] = createSignal(Date.now());
     const refreshUsage = () => rpc().usage({}).then(r => setUsage(r.providers)).catch(() => {});
+    const showUsage = (providerID, shown) => {
+      setUsage(list => list.map(e => (e.providerID === providerID ? { ...e, shown } : e)));
+      rpc().showUsage({ providerID, shown }).catch(refreshUsage);
+    };
     refreshUsage();
     const unsubscribeUsage = rpc().events.on("usage", refreshUsage);
     const clock = setInterval(() => { setNow(Date.now()); refreshUsage(); }, 60_000);
@@ -211,7 +217,13 @@ export default Plugin.define({
               <section style={{ "flex-shrink": 0, border: "1px solid color-mix(in srgb, currentColor 14%, transparent)", "border-radius": "10px", padding: "12px 14px", display: "flex", "flex-direction": "column", gap: "10px" }}>
                 <div style={{ display: "flex", "align-items": "baseline", gap: "10px" }}>
                   <span style={{ "font-weight": 600 }}>{label(entry.providerID)}</span>
-                  <span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t("updated", { time: span(entry.updatedAt) })}</span>
+                  <Show when={entry.updatedAt}>
+                    <span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t("updated", { time: span(entry.updatedAt) })}</span>
+                  </Show>
+                  <span style={{ "margin-left": "auto", display: "flex", "align-items": "center", gap: "8px", "font-size": "12px", opacity: 0.8 }}>
+                    {ctx.t("showTop")}
+                    <ui.Switch label={ctx.t("showTop")} hideLabel checked={entry.shown !== false} onChange={value => showUsage(entry.providerID, value)} />
+                  </span>
                 </div>
                 <For each={live(entry.windows)} fallback={<span style={{ opacity: 0.6, "font-size": "12px" }}>{ctx.t(["openai", "opencode"].includes(entry.providerID) ? `usageNone.${entry.providerID}` : "usageNone")}</span>}>
                   {w => (
@@ -257,8 +269,8 @@ export default Plugin.define({
         onClick={openUsage}
         style={{ display: "flex", "align-items": "center", gap: "12px", padding: "2px 8px", "border-radius": "6px", border: "none", background: "none", color: "inherit", font: "inherit", "font-size": "12px", cursor: "pointer", opacity: 0.85 }}
       >
-        <Show when={usage().length} fallback={<span>{ctx.t("usageTitle")}</span>}>
-          <For each={ranked()}>
+        <Show when={usage().some(e => e.shown !== false)} fallback={<span>{ctx.t("usageTitle")}</span>}>
+          <For each={ranked().filter(e => e.shown !== false)}>
             {entry => (
               <span style={{ display: "flex", "align-items": "center", gap: "4px" }} title={live(entry.windows).map(w => `${w.label} ${w.percent}%`).join(" · ")}>
                 <span style={{ opacity: 0.7 }}>{label(entry.providerID)}</span>

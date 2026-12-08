@@ -49,6 +49,8 @@ export default Plugin.define({
     const announced = new Map();
     const owners = new Set();
     const usage = new Map(Object.entries((await ctx.storage.get("usage")) ?? {}));
+    // Providers the user hid from the Desktop header badge.
+    const hiddenUsage = new Set((await ctx.storage.get("usageHidden")) ?? []);
     // Drop the raw header dumps an earlier diagnostic build stored.
     for (const { key } of (await ctx.storage.scan?.({ prefix: "capture/" }))?.entries ?? []) await ctx.storage.remove(key);
     await ctx.model.transform(editor => {
@@ -83,7 +85,13 @@ export default Plugin.define({
         if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
         // Every connected provider, with or without numbers, so the indicator can list them all.
         const ids = new Set([...owners, ...usage.keys()]);
-        return { providers: JSON.parse(JSON.stringify([...ids].map(id => usage.get(id) ?? { providerID: id, windows: [] }))) };
+        return { providers: JSON.parse(JSON.stringify([...ids].map(id => ({ providerID: id, windows: [], ...usage.get(id), shown: !hiddenUsage.has(id) })))) };
+      },
+      showUsage: async ({ providerID, shown }) => {
+        shown ? hiddenUsage.delete(providerID) : hiddenUsage.add(providerID);
+        await ctx.storage.set("usageHidden", [...hiddenUsage]);
+        await registration.events.emit("usage", {});
+        return {};
       },
       toggle: async ({ keys, enabled }) => {
         for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
