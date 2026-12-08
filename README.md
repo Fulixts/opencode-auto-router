@@ -68,12 +68,15 @@ quota error. JAI Auto skips a provider while one of its windows is at 98% or mor
 |---|---|---|
 | Claude (`claude-agent`) | Anthropic's plan usage, read with the Claude Code login in `~/.claude/.credentials.json`, every 5 minutes | 5 h, week |
 | Groq and other OpenAI-compatible API keys | `x-ratelimit-*` headers of each response | requests, tokens |
-| OpenAI through a ChatGPT login | Not available: its token cannot read plan usage and responses carry no limits | last quota error only |
-| OpenCode Zen | Not reported per response | — |
+| OpenAI through a ChatGPT login | Plan percentage read with a Muse login (`~/.codex/auth.json`, ChatGPT usage endpoint every 5 minutes; an expired Codex token is refreshed and written back to that file). Without a Codex login, local OpenCode token counts (rolling 5 h / week) are shown instead | 5 h, week (plan) or local tokens |
+| OpenCode Zen | No percentage reported per response. Local OpenCode token counts (rolling 5 h / week) are shown instead | local tokens |
 
 Only numbers are stored, in the plugin's storage: no credentials, headers with
 credentials, response bodies or prompts. The Claude token is read for each poll and
 never stored. Set `"claudeUsage": false` in the plugin options to turn the poll off.
+Local token counts are counted from recent OpenCode session messages and are **not**
+the provider's plan percentage; set `"localUsage": false` to turn that counting off.
+Set `"chatgptUsage": false` to turn the ChatGPT/Codex poll off.
 
 Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
 `models` lists the only models Auto may use (default: all connected models);
@@ -89,13 +92,20 @@ manual model picker.
       "exclude": ["openai/gpt-*-nano"],
       "profiles": { "openai/gpt-5.5": "deep" },
       "cooldownMinutes": 10,
-      "announce": true
+      "announce": true,
+      "claudeUsage": true,
+      "chatgptUsage": true,
+      "localUsage": true
     }
   }]
 }
 ```
 
+Planning requests (e.g. `Crie um plano de migração`) and repository or code investigations
+(e.g. `Analyze the codebase`) prefer the `deep` tier, then `balanced`, then `fast`.
+A file lookup such as `Onde fica o código?` still prefers `fast`.
 `profiles` overrides the tier guessed from a model's name (`fast`, `balanced`, `deep`).
+Mark your preferred reasoning models as `deep`; this chooses a model, not a provider-specific reasoning effort setting.
 
 Context filtering estimates the new text only, not the entire session.
 Model names supply heuristic performance tiers, not benchmarks.

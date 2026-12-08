@@ -1,8 +1,8 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
 import { JaiAuto } from "./rpc.mjs";
-import { claudeWindows, exhausted, headerWindows } from "./usage.mjs";
-import { readFile } from "node:fs/promises";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseChatgptWindows } from "./usage.mjs";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -25,6 +25,10 @@ function candidate(model, profiles) {
 function eligible(model) {
   return model.enabled && model.id !== alias && model.status !== "deprecated" &&
     (model.type ?? "chat") === "chat" && model.capabilities.output.some(type => type.startsWith("text"));
+}
+
+function jwtPayload(token) {
+  try { return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")); } catch { return {}; }
 }
 
 function globs(patterns) {
@@ -83,8 +87,10 @@ export default Plugin.define({
       },
       usage: async () => {
         if (ctx.options.claudeUsage !== false && Date.now() - claudeCheckedAt > 60_000) await pollClaude();
+        if (ctx.options.chatgptUsage !== false && Date.now() - chatgptCheckedAt > 60_000) await pollChatgpt();
+        if (ctx.options.localUsage !== false) await pollLocalUsage();
         // Every connected provider, with or without numbers, so the indicator can list them all.
-        const ids = new Set([...owners, ...usage.keys()]);
+        const ids = new Set(owners);
         return { providers: JSON.parse(JSON.stringify([...ids].map(id => ({ providerID: id, windows: [], ...usage.get(id), shown: !hiddenUsage.has(id) })))) };
       },
       showUsage: async ({ providerID, shown }) => {
@@ -109,9 +115,42 @@ export default Plugin.define({
       await registration.events.emit("usage", {});
     }
     await ctx.session.hook("http.response", async event => {
-      const windows = headerWindows(name => event.response.headers.get(name));
+      // Codex plan headers only mean something on the OpenAI provider; other gateways echo placeholders.
+      const windows = headerWindows(name => event.response.headers.get(name))
+        .filter(w => !w.id.startsWith("codex-") || event.model.providerID === "openai");
       if (windows.length) await saveUsage(event.model.providerID, { windows }).catch(() => {});
     });
+    // Local token counts for providers with no reported percentage. Throttled: the GUI refreshes
+    // usage every minute, and scanning recent sessions is only needed occasionally.
+    let localCheckedAt = 0;
+    async function pollLocalUsage() {
+      const now = Date.now();
+      if (now - localCheckedAt < 60_000 || !ctx.session.list || !ctx.session.context) return;
+      localCheckedAt = now;
+      try {
+        const listed = await ctx.session.list({ limit: 100, order: "desc" });
+        const combined = new Map();
+        for (const session of listed?.data ?? listed ?? []) {
+          const updated = typeof session?.time?.updated === "number" ? session.time.updated : Date.parse(session?.time?.updated ?? "");
+          if (Number.isFinite(updated) && updated < now - 7 * 86_400_000) continue;
+          const messages = await ctx.session.context({ sessionID: session.id }).catch(() => []);
+          for (const [providerID, windows] of localTokenWindows(messages?.data ?? messages, now)) {
+            if (!owners.has(providerID)) continue;
+            const acc = combined.get(providerID) ?? new Map();
+            for (const w of windows) acc.set(w.id, (acc.get(w.id) ?? 0) + w.tokens);
+            combined.set(providerID, acc);
+          }
+        }
+        for (const [providerID, acc] of combined) {
+          const authoritative = usage.get(providerID)?.windows?.some(w => typeof w.percent === "number" && (providerID === "openai" || !w.id?.startsWith("codex-")));
+          if (authoritative) continue;
+          const windows = [...acc].map(([id, tokens]) => ({ id, label: id === "local_5h" ? "5h · local" : "week · local", tokens }));
+          if (windows.length) await saveUsage(providerID, { windows }).catch(() => {});
+        }
+      } catch {
+        // Session history unavailable in this host: keep the last known numbers.
+      }
+    }
     let claudeCheckedAt = 0;
     async function pollClaude() {
       claudeCheckedAt = Date.now();
@@ -128,10 +167,54 @@ export default Plugin.define({
         // No Claude Code login, or Anthropic unreachable: keep the last known numbers.
       }
     }
+    // ChatGPT plan windows come from a Muse login (~/.codex/auth.json): the ChatGPT
+    // sign-in token OpenCode holds is refused by the usage endpoint. The token stays in memory;
+    // an expired one is refreshed and written back to that file, as Codex itself does.
+    let chatgptCheckedAt = 0;
+    async function pollChatgpt() {
+      if (ctx.options.chatgptUsage === false) return;
+      const now = Date.now();
+      if (now - chatgptCheckedAt < 300_000) return;
+      chatgptCheckedAt = now;
+      try {
+        const file = path.join(os.homedir(), ".codex", "auth.json");
+        const data = JSON.parse(await readFile(file, "utf8"));
+        let token = data.tokens?.access_token;
+        if (!token) return;
+        if ((jwtPayload(token).exp ?? 0) * 1000 <= now + 60_000 && data.tokens?.refresh_token) {
+          const res = await fetch("https://auth.openai.com/oauth/token", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: data.tokens.refresh_token, client_id: "app_EMoamEEZ73f0CkXaXp7hrann" }),
+          });
+          if (!res.ok) return;
+          const body = await res.json();
+          data.tokens = { ...data.tokens, access_token: body.access_token, refresh_token: body.refresh_token ?? data.tokens.refresh_token, ...(body.id_token ? { id_token: body.id_token } : {}) };
+          data.last_refresh = new Date().toISOString();
+          const tmp = `${file}.tmp`;
+          await writeFile(tmp, JSON.stringify(data));
+          await rename(tmp, file);
+          token = body.access_token;
+        }
+        const accountID = jwtPayload(token)["https://api.openai.com/auth"]?.chatgpt_account_id;
+        const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+          headers: { authorization: `Bearer ${token}`, accept: "application/json", "user-agent": "codex_cli_rs/0.0.0", ...(accountID ? { "ChatGPT-Account-Id": accountID } : {}) },
+        });
+        if (!res.ok) return;
+        const windows = parseChatgptWindows(await res.json());
+        if (windows.length) await saveUsage("openai", { windows });
+      } catch {
+        // No Codex login, or ChatGPT unreachable: local token counts remain the fallback.
+      }
+    }
     // claudeUsage: false turns the Anthropic poll off (tests, or people who do not want it).
-    const timer = ctx.options.claudeUsage === false ? undefined : setInterval(pollClaude, 5 * 60_000);
-    if (timer) void pollClaude();
-    timer?.unref?.();
+    const timer = setInterval(() => {
+      if (ctx.options.claudeUsage !== false) void pollClaude();
+      void pollChatgpt();
+    }, 5 * 60_000);
+    if (ctx.options.claudeUsage !== false) void pollClaude();
+    void pollChatgpt();
+    timer.unref?.();
 
     async function route(sessionID, input, why, announce = false) {
       const session = await ctx.session.get({ sessionID });

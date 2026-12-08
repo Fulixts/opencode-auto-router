@@ -5,6 +5,9 @@ const priorities = {
 };
 
 function inferStage(text) {
+  if (/\b(planning|planej\w*|planeamento|planear\w*)\b|\b(?:a|an|uma?|the|o) (?:implementation |migration )?(?:plan|plano)\b|^(?:please )?plan\b/u.test(text)) return "diagnosis";
+  const study = /\b(analis\w*|analys\w*|analyz\w*|examin\w*|explor\w*|estud\w*|audit\w*)\b/u.test(text);
+  if (study && /\b(repo|repos|repositor\w*|codebase|codigo\w*|code|arquitetura|architecture)\b/u.test(text)) return "diagnosis";
   if (/\b(debug|diagnos\w*|investig\w*|architect\w*|arquitet\w*|regress\w*|deadlock|race condition|intermit\w*|root cause|causa raiz)\b/u.test(text)) return "diagnosis";
   if (/\b(implement\w*|refactor\w*|refator\w*|corrig\w*|crie|create|build|fix|edit\w*|alter\w*|adicion\w*)\b/u.test(text)) return "implementation";
   if (/\b(find|list\w*|locat\w*|localiz\w*|onde|where|busc\w*|procure|resum\w*)\b/u.test(text)) return "lookup";

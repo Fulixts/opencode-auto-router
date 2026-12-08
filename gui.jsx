@@ -18,12 +18,13 @@ export default Plugin.define({
       empty: "No connected models.",
       pill: "Auto · {{on}}/{{total}} models",
       usageTitle: "Provider usage",
-      usageDescription: "Plan windows and rate limits, as each provider last reported them. JAI Auto skips a provider whose window is full until it resets.",
+      usageDescription: "Plan windows and rate limits, as each provider last reported them. Providers without a percentage show local tokens counted from OpenCode sessions. JAI Auto skips a provider whose reported window is full until it resets.",
       usageCommand: "JAI Auto: provider usage",
       usageEmpty: "No usage reported yet. Numbers appear after a provider answers (Groq and other API-key providers) or once a Claude Code login is found.",
       usageNone: "No numbers yet: they appear after this provider's next answer.",
-      "usageNone.openai": "A ChatGPT login cannot read plan usage, and its answers carry no limits. Only quota errors show here.",
-      "usageNone.opencode": "OpenCode Zen does not report limits with its answers.",
+      "usageNone.openai": "The plan percentage comes from a Muse login (~/.codex/auth.json) when one is present. No local OpenCode tokens counted for OpenAI yet.",
+      "usageNone.opencode": "OpenCode Zen reports no percentage. No local OpenCode tokens counted for OpenCode yet.",
+      tokens: "tokens",
       resets: "resets in {{time}}",
       updated: "updated {{time}} ago",
       lastError: "Last error {{time}} ago: {{message}}",
@@ -40,12 +41,13 @@ export default Plugin.define({
       empty: "Nenhum modelo conectado.",
       pill: "Auto · {{on}}/{{total}} modelos",
       usageTitle: "Uso dos provedores",
-      usageDescription: "Janelas do plano e limites de requisição, como cada provedor informou por último. O JAI Auto pula um provedor com a janela cheia até ela zerar.",
+      usageDescription: "Janelas do plano e limites de requisição, como cada provedor informou por último. Provedores sem percentual mostram os tokens locais contados das sessões do OpenCode. O JAI Auto pula um provedor com a janela informada cheia até ela zerar.",
       usageCommand: "JAI Auto: uso dos provedores",
       usageEmpty: "Nenhum uso informado ainda. Os números aparecem depois que um provedor responde (Groq e outros com chave de API) ou quando o login do Claude Code é encontrado.",
       usageNone: "Ainda sem números: aparecem depois da próxima resposta deste provedor.",
-      "usageNone.openai": "O login do ChatGPT não permite ler o uso do plano, e as respostas não trazem limites. Aqui aparecem só os erros de cota.",
-      "usageNone.opencode": "O OpenCode Zen não informa limites nas respostas.",
+      "usageNone.openai": "O percentual do plano vem do login do Muse (~/.codex/auth.json) quando ele existe. Nenhum token local do OpenCode contado para a OpenAI ainda.",
+      "usageNone.opencode": "O OpenCode Zen não informa percentual. Nenhum token local do OpenCode contado para o OpenCode ainda.",
+      tokens: "tokens",
       resets: "zera em {{time}}",
       updated: "atualizado há {{time}}",
       lastError: "Último erro há {{time}}: {{message}}",
@@ -193,6 +195,7 @@ export default Plugin.define({
     const names = { "claude-agent": "Claude", groq: "Groq", openai: "OpenAI", opencode: "OpenCode" };
     const label = providerID => names[providerID] ?? providerID;
     const tone = percent => (percent >= 90 ? "#e5484d" : percent >= 70 ? "#f5a524" : "#30a46c");
+    const fmt = value => value >= 1_000_000 ? `${parseFloat((value / 1_000_000).toFixed(1))}M` : value >= 1_000 ? `${parseFloat((value / 1_000).toFixed(1))}k` : `${Math.round(value)}`;
     const span = iso => {
       const ms = Math.abs(Date.parse(iso) - now());
       if (!(ms >= 60_000)) return ctx.t("now");
@@ -231,11 +234,13 @@ export default Plugin.define({
                       <div style={{ display: "flex", "justify-content": "space-between", "font-size": "13px" }}>
                         <span>{w.label}</span>
                         <span>
-                          <b style={{ color: tone(w.percent) }}>{w.percent}%</b>
+                          <Show when={typeof w.percent === "number"} fallback={<b>{fmt(w.tokens)} {ctx.t("tokens")}</b>}>
+                            <b style={{ color: tone(w.percent) }}>{w.percent}%</b>
+                          </Show>
                           <Show when={w.resetsAt}><span style={{ opacity: 0.6 }}> · {ctx.t("resets", { time: span(w.resetsAt) })}</span></Show>
                         </span>
                       </div>
-                      <Bar percent={w.percent} />
+                      <Show when={typeof w.percent === "number"}><Bar percent={w.percent} /></Show>
                     </div>
                   )}
                 </For>
@@ -259,7 +264,8 @@ export default Plugin.define({
     };
 
     // Every provider with its fullest live window; providers with numbers first, fullest first.
-    const peak = entry => Math.max(-1, ...live(entry.windows).map(w => w.percent));
+    const peak = entry => Math.max(-1, ...live(entry.windows).filter(w => typeof w.percent === "number").map(w => w.percent));
+    const localTokens = entry => Math.max(0, ...live(entry.windows).map(w => w.tokens ?? 0));
     const ranked = () => [...usage()].sort((x, y) => peak(y) - peak(x));
 
     const UsageBadge = () => (
@@ -272,9 +278,9 @@ export default Plugin.define({
         <Show when={usage().some(e => e.shown !== false)} fallback={<span>{ctx.t("usageTitle")}</span>}>
           <For each={ranked().filter(e => e.shown !== false)}>
             {entry => (
-              <span style={{ display: "flex", "align-items": "center", gap: "4px" }} title={live(entry.windows).map(w => `${w.label} ${w.percent}%`).join(" · ")}>
+              <span style={{ display: "flex", "align-items": "center", gap: "4px" }} title={live(entry.windows).map(w => typeof w.percent === "number" ? `${w.label} ${w.percent}%` : `${w.label} ${fmt(w.tokens)} ${ctx.t("tokens")}`).join(" · ")}>
                 <span style={{ opacity: 0.7 }}>{label(entry.providerID)}</span>
-                <Show when={peak(entry) >= 0} fallback={<span style={{ opacity: 0.45 }}>—</span>}>
+                <Show when={peak(entry) >= 0} fallback={<Show when={localTokens(entry) > 0} fallback={<span style={{ opacity: 0.45 }}>—</span>}><span>{fmt(localTokens(entry))}</span></Show>}>
                   <span style={{ width: "22px" }}><Bar percent={peak(entry)} /></span>
                   <span style={{ color: tone(peak(entry)) }}>{peak(entry)}%</span>
                 </Show>
