@@ -2,8 +2,17 @@
   "name": "opencode-auto-router",
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": "./plugin.mjs" },
-  "files": ["plugin.mjs", "router.mjs"],
-  "scripts": { "test": "node --test", "test:integration": "node integration/handoff.mjs && node integration/fallback.mjs && node integration/fallback.mjs --exclude" },
-  "dependencies": { "@opencode/plugin": "~2.4.5" }
+  "exports": {
+    ".": "./plugin.mjs",
+    "./rpc": "./rpc.mjs",
+    "./gui-experimental": "./gui-experimental.cjs"
+  },
+  "files": ["plugin.mjs", "router.mjs", "rpc.mjs", "gui-experimental.cjs"],
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test",
+    "test:integration": "node integration/handoff.mjs && node integration/fallback.mjs && node integration/fallback.mjs --exclude"
+  },
+  "dependencies": { "@opencode/plugin": "~2.4.5" },
+  "devDependencies": { "solid-js": "^1.9.20", "vite": "^7.3.8", "vite-plugin-solid": "^2.11.17" }
 }

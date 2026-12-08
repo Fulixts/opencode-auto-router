@@ -10,9 +10,13 @@ test("Auto changes providers at admission and resolves a real model for each req
   }));
   const hooks = {};
   const notes = [];
+  const stored = {};
+  let rpcImpl;
   const session = { model: { providerID: "left", id: "jai-auto" } };
   await plugin.setup({
     options: {},
+    storage: { get: async key => stored[key], set: async (key, value) => { stored[key] = value; } },
+    rpc: { register: async (_, impl) => { rpcImpl = impl; return { events: { emit: async () => {} } }; } },
     tool: { transform: fn => fn({ add() {} }), hook: (name, fn) => { hooks[name] = fn; } },
     model: {
       list: async () => ({ data: models }),
@@ -48,6 +52,12 @@ test("Auto changes providers at admission and resolves a real model for each req
   }
   await hooks.prompt({ sessionID: "s", prompt: { text: "list files" } });
   assert.equal(session.model.providerID, "left");
+  const { models: listed } = await rpcImpl.models({});
+  assert.deepEqual(listed.map(m => [m.key, m.enabled]), [["left/mini", true], ["right/opus", true]]);
+  await rpcImpl.toggle({ keys: ["left/mini"], enabled: false });
+  assert.deepEqual(stored.disabled, ["left/mini"]);
+  session.model = { providerID: "left", id: "jai-auto", variant: "mini" };
+  await assert.rejects(hooks.prompt({ sessionID: "s", prompt: { text: "list files" } }), /no compatible/);
   session.model = { providerID: "left", id: "mini" };
   await hooks.prompt({ sessionID: "s", prompt: { text: "diagnose" } });
   assert.deepEqual(session.model, { providerID: "left", id: "mini" });

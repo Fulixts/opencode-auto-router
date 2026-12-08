@@ -40,6 +40,20 @@ by OpenCode's built-in attempt limit.
 
 ### Choosing which models Auto may use
 
+In OpenCode Desktop, type `/jai` in the prompt (or run **JAI Auto: choose models**
+from the command palette). A dialog lists every connected model, grouped by
+provider, with a toggle for each, a filter box and **All on** / **All off** per
+provider. While **JAI Auto** is the selected model, a pill above the prompt shows
+`Auto · <on>/<total> models`; clicking it opens the same list. The list is also a
+page under **Settings → JAI Auto**. Toggles apply immediately, are stored by the
+plugin, survive restarts, and only affect Auto: the manual model picker keeps
+every model. After installing or updating the plugin, restart OpenCode Desktop
+once so it loads the plugin's GUI. Building the GUI from source needs `npm run build`,
+which writes `gui-experimental.cjs` at the package root (the path OpenCode reads
+for plugins installed from a local directory).
+
+The terminal (CLI/TUI) has no toggle list yet; use the options below there.
+
 Plugin options take `provider/model` patterns with `*` wildcards (case-insensitive).
 `models` lists the only models Auto may use (default: all connected models);
 `exclude` removes models from that set. Neither option hides anything from the

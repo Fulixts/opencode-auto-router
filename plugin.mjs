@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { chooseModel } from "./router.mjs";
+import { JaiAuto } from "./rpc.mjs";
 
 const alias = "jai-auto";
 
@@ -33,7 +34,10 @@ export default Plugin.define({
   async setup(ctx) {
     const included = ctx.options.models ? globs(ctx.options.models) : () => true;
     const excluded = globs(ctx.options.exclude);
-    const allowed = model => included(`${model.providerID}/${model.id}`) && !excluded(`${model.providerID}/${model.id}`);
+    const configured = model => included(`${model.providerID}/${model.id}`) && !excluded(`${model.providerID}/${model.id}`);
+    // Models switched off in the Desktop toggle list; kept in plugin storage across restarts.
+    const disabled = new Set((await ctx.storage.get("disabled")) ?? []);
+    const allowed = model => configured(model) && !disabled.has(`${model.providerID}/${model.id}`);
     // shortcut: one cooldown for every failure (quota or transient); make it per error type if 429 bursts bench good models.
     const cooldown = (ctx.options.cooldownMinutes ?? 10) * 60_000;
     const failed = new Map();
@@ -42,7 +46,8 @@ export default Plugin.define({
     const owners = new Set();
     await ctx.model.transform(editor => {
       owners.clear();
-      for (const model of editor.list().filter(m => eligible(m) && allowed(m))) {
+      // Toggles only change routing candidates, so the picker entries need no reload when they flip.
+      for (const model of editor.list().filter(m => eligible(m) && configured(m))) {
         if (owners.has(model.providerID) || editor.get(model.providerID, alias)) continue;
         owners.add(model.providerID);
         editor.update(model.providerID, alias, draft => {
@@ -52,6 +57,27 @@ export default Plugin.define({
           draft.limit = model.limit;
         });
       }
+    });
+
+    const registration = await ctx.rpc.register(JaiAuto, {
+      models: async () => {
+        const { data } = await ctx.model.list();
+        return {
+          models: data.filter(m => owners.has(m.providerID) && eligible(m) && configured(m)).map(m => ({
+            key: `${m.providerID}/${m.id}`,
+            providerID: m.providerID,
+            name: m.name || m.id,
+            enabled: !disabled.has(`${m.providerID}/${m.id}`),
+            profile: candidate(m, ctx.options.profiles).profile,
+          })),
+        };
+      },
+      toggle: async ({ keys, enabled }) => {
+        for (const key of keys) enabled ? disabled.delete(key) : disabled.add(key);
+        await ctx.storage.set("disabled", [...disabled]);
+        await registration.events.emit("changed", {});
+        return {};
+      },
     });
 
     async function route(sessionID, input, why, announce = false) {
