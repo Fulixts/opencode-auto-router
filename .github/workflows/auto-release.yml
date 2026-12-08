@@ -1,12 +1,20 @@
-name: Release
+name: Auto release
+
+# Every merge to main: run the checks, bump the patch version, tag v<version>,
+# publish to npm (when NPM_TOKEN is set) and create a GitHub release.
+# Done in a single job because tags pushed with GITHUB_TOKEN do not trigger other workflows.
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: write
   id-token: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -14,6 +22,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -21,8 +31,6 @@ jobs:
           registry-url: https://registry.npmjs.org
       # The committed lockfile was generated on Windows and misses Linux optional binaries (npm#4828); install without it.
       - run: rm -f package-lock.json; npm install --no-audit --no-fund
-      - name: Check tag matches package version
-        run: node -e 'const v=require("./package.json").version; const t=process.env.GITHUB_REF_NAME.slice(1); if (v!==t) { console.error("package.json", v, "!=", t); process.exit(1); }'
       - run: npm run build
       - name: Check GUI bundle is up to date
         run: git diff --exit-code -- gui-experimental.cjs
@@ -30,6 +38,20 @@ jobs:
       - name: Install OpenCode CLI 2.4.5
         run: npm install -g @opencode/cli@2.4.5
       - run: npm run test:integration
+      - name: Bump patch version, tag and push
+        id: bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898280+github-actions[bot]@users.noreply.github.com"
+          git checkout -- package-lock.json gui-experimental.cjs
+          npm version patch --no-git-tag-version
+          VERSION=$(node -p "require('./package.json').version")
+          git add package.json package-lock.json
+          git commit -m "chore: release v$VERSION [skip ci]"
+          git tag "v$VERSION"
+          git push origin HEAD:main
+          git push origin "v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Check npm token
         id: token
         env:
@@ -49,4 +71,4 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "opencode-auto-router $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "v${{ steps.bump.outputs.version }}" --title "opencode-auto-router v${{ steps.bump.outputs.version }}" --generate-notes
