@@ -61,6 +61,14 @@ test("implementation requests mentioning sharing or ratings stay implementation;
   assert.equal(route("Explique o roteador"), fast);
 });
 
+test("performance and sync work routes to diagnosis even without implementation verbs", () => {
+  const muse = { ...fast, id: "muse", profile: "balanced" };
+  const options = { candidates: [muse, deep], previous: muse };
+  assert.equal(route("pode introduzir essas paradas que ele trouxe? eu queria que voce tentasse melhorar a performance do jogo tambem... sei que ele e travado em 60 FPS por conta do switch... mas talvez deixar o jogo rodar a mais de 60 fps pelo menos em animacoes locais... sei que tem que ter igualdade ali na jogabilidade do online, pra ficar justo e tals... e realmente quero manter isso para nao ter nada desincronizado", options), deep);
+  assert.equal(route("Melhore a performance do jogo"), deep);
+  assert.equal(route("O jogo está travando no modo online"), deep);
+});
+
 test("continuations retain only a compatible prior model", () => {
   assert.equal(route("Continua!", { previous: deep }), deep);
   assert.equal(route("continua", { previous: fast, needsImage: true }), deep);
