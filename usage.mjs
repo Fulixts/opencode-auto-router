@@ -13,6 +13,27 @@ export function parseDuration(text) {
   return matched ? total : undefined;
 }
 
+// x-codex-{primary,secondary}-used-percent (ChatGPT sign-in backend): plan windows as percentages.
+function codexWindows(get, now) {
+  const windows = [];
+  for (const slot of ["primary", "secondary"]) {
+    const used = Number(get(`x-codex-${slot}-used-percent`));
+    if (!Number.isFinite(used)) continue;
+    const minutes = Number(get(`x-codex-${slot}-window-minutes`));
+    const label = minutes >= 7 * 1440 ? "week" : minutes > 0 && minutes <= 360 ? "5h" : slot === "primary" ? "5h" : "week";
+    const reset = Number(get(`x-codex-${slot}-reset-after-seconds`));
+    // Some gateways send 0%/reset-0 placeholders; a real window with 0% used still has a reset ahead.
+    if (used === 0 && !(reset > 0)) continue;
+    windows.push({
+      id: `codex-${slot}`,
+      label,
+      percent: Math.round(Math.max(0, Math.min(100, used))),
+      ...(Number.isFinite(reset) && reset >= 0 ? { resetsAt: new Date(now + reset * 1000).toISOString() } : {}),
+    });
+  }
+  return windows;
+}
+
 // x-ratelimit-{limit,remaining,reset}-{requests,tokens} (Groq, OpenAI API keys and other OpenAI-compatible APIs).
 export function headerWindows(get, now = Date.now()) {
   const windows = [];
@@ -27,6 +48,21 @@ export function headerWindows(get, now = Date.now()) {
       percent: Math.round(Math.max(0, Math.min(100, (1 - remaining / limit) * 100))),
       ...(reset !== undefined ? { resetsAt: new Date(now + reset).toISOString() } : {}),
     });
+  }
+  return [...codexWindows(get, now), ...windows];
+}
+
+// ChatGPT plan usage reply (backend-api/wham/usage, read with a Muse login).
+export function parseChatgptWindows(body, now = Date.now()) {
+  const windows = [];
+  for (const slot of ["primary", "secondary"]) {
+    const w = body?.rate_limit?.[`${slot}_window`];
+    if (!w || typeof w.used_percent !== "number") continue;
+    const seconds = Number(w.limit_window_seconds);
+    const label = seconds >= 7 * 86_400 - 3_600 ? "week" : seconds > 0 && seconds <= 6 * 3_600 ? "5h" : slot === "primary" ? "5h" : "week";
+    const resetsAt = Number.isFinite(w.reset_at) ? new Date(w.reset_at * 1000).toISOString()
+      : Number.isFinite(w.reset_after_seconds) ? new Date(now + w.reset_after_seconds * 1000).toISOString() : undefined;
+    windows.push({ id: `chatgpt-${slot}`, label, percent: Math.round(Math.max(0, Math.min(100, w.used_percent))), ...(resetsAt ? { resetsAt } : {}) });
   }
   return windows;
 }

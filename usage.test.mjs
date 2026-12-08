@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseDuration, tokenTotal } from "./usage.mjs";
+import { claudeWindows, exhausted, headerWindows, localTokenWindows, parseChatgptWindows, parseDuration, tokenTotal } from "./usage.mjs";
 
 test("parses rate-limit durations", () => {
   assert.equal(parseDuration("1ms"), 1);
@@ -15,6 +15,12 @@ test("reads OpenAI-style headers and Anthropic usage", () => {
   assert.deepEqual(headerWindows(name => headers[name], 0), [
     { id: "requests", label: "requests", percent: 25, resetsAt: new Date(60_000).toISOString() },
     { id: "tokens", label: "tokens", percent: 0 },
+  ]);
+  const codex = { "x-codex-primary-used-percent": "18", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-after-seconds": "15300",
+    "x-codex-secondary-used-percent": "40.4", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-after-seconds": "187200" };
+  assert.deepEqual(headerWindows(name => codex[name], 0), [
+    { id: "codex-primary", label: "5h", percent: 18, resetsAt: new Date(15_300_000).toISOString() },
+    { id: "codex-secondary", label: "week", percent: 40, resetsAt: new Date(187_200_000).toISOString() },
   ]);
   const claude = claudeWindows({ five_hour: { utilization: 5, utilization_precise: 4.2, resets_at: "2026-12-08T23:29:59Z" }, seven_day: { utilization: 99 }, seven_day_opus: null });
   assert.deepEqual(claude.map(w => [w.label, w.percent]), [["5h", 4], ["week", 99]]);
@@ -36,4 +42,18 @@ test("counts local tokens in rolling 5h and week windows when a provider reports
   ], now);
   assert.deepEqual(windows.get("openai").map(w => [w.id, w.tokens]), [["local_5h", 2000], ["local_week", 5000]]);
   assert.equal(windows.has("groq"), false);
+});
+
+test("reads ChatGPT plan windows", () => {
+  const body = { plan_type: "plus", rate_limit: {
+    primary_window: { used_percent: 24, limit_window_seconds: 18000, reset_at: 1796774150 },
+    secondary_window: { used_percent: 41, limit_window_seconds: 604800, reset_after_seconds: 187054 },
+  } };
+  assert.deepEqual(parseChatgptWindows(body, 0), [
+    { id: "chatgpt-primary", label: "5h", percent: 24, resetsAt: new Date(1796774150000).toISOString() },
+    { id: "chatgpt-secondary", label: "week", percent: 41, resetsAt: new Date(187054000).toISOString() },
+  ]);
+  assert.deepEqual(parseChatgptWindows({}), []);
+  const placeholder = { "x-codex-primary-used-percent": "0", "x-codex-primary-reset-after-seconds": "0" };
+  assert.equal(headerWindows(name => placeholder[name], 0).length, 0);
 });

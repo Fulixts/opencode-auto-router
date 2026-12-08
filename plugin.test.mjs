@@ -14,7 +14,7 @@ test("Auto changes providers at admission and resolves a real model for each req
   let rpcImpl;
   const session = { model: { providerID: "left", id: "jai-auto" } };
   await plugin.setup({
-    options: { claudeUsage: false },
+    options: { claudeUsage: false, chatgptUsage: false },
     storage: { get: async key => stored[key], set: async (key, value) => { stored[key] = value; } },
     rpc: { register: async (_, impl) => { rpcImpl = impl; return { events: { emit: async () => {} } }; } },
     tool: { transform: fn => fn({ add() {} }), hook: (name, fn) => { hooks[name] = fn; } },
