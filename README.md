@@ -28,6 +28,7 @@ Check that `opencode plugin list` includes `jai-auto` and `opencode models` incl
 1. At prompt admission, the plugin filters connected chat models by your allow/exclude settings, Desktop toggles, tool and image support, and estimated context needs. It classifies the task as lookup, implementation, or diagnosis from its wording and prefers a fast, balanced, or deep model respectively. Regression reports such as “parou de funcionar” or “stopped working”, and review, comparison or performance requests, count as diagnosis even without an explicit request to debug; explain/how-it-works questions count as lookup. Inside the preferred profile, the previous model is kept when it belongs to that profile; otherwise the provider with the most quota headroom wins, with unknown usage counting as half used. A simple continuation can keep the previous compatible model. The choice is announced in the chat as `[JAI Auto] routing to <provider>/<model> (...)` unless `announce` is disabled.
 2. The model can call the **`jai_handoff` tool** when the task changes stage, passing the next stage and its findings. The plugin can then select another model in the same session, preserving the conversation and tool results without another Enter. This is a model tool call, **not** a slash command. If the model never calls it, no automatic mid-task stage change occurs.
 3. When a model fails, the retry hook can choose another compatible model and retry the same request, subject to OpenCode's retry limit. The failed model is put on cooldown (10 minutes by default). A fallback is shown by OpenCode's retry/answer display rather than an extra chat announcement, which would create another turn.
+4. Every routing decision is appended to a local log in plugin storage (last 200 records, never sent anywhere): the full prompt, inferred stage, chosen profile/model, quota headroom, and the outcome when known (fallback after an error, a later `jai_handoff`, or a manual model switch). Set `routeLog: false` to disable. Reviewing these records shows which wordings land on the wrong model so the keyword rules in `router.mjs` can be tuned.
 
 The choice is a heuristic, not a quality benchmark. Context estimation counts the new prompt rather than the full session. A queued prompt uses the active selection when delivered.
 
@@ -70,6 +71,7 @@ Add options to the same plugin entry in `opencode.jsonc`:
       "profiles": { "openai/gpt-5.5": "deep" },
       "cooldownMinutes": 10,
       "announce": true,
+      "routeLog": true,
       "claudeUsage": true,
       "chatgptUsage": true,
       "localUsage": true
@@ -87,6 +89,7 @@ All options are optional:
 | `profiles` | Override a model's name-based tier with `fast`, `balanced`, or `deep`. |
 | `cooldownMinutes` | How long to skip a model after a failed attempt; default `10`. Applies to transient errors too. |
 | `announce` | Set to `false` to suppress the routing note at prompt admission; default is on. |
+| `routeLog` | Set to `false` to stop appending local routing decision records (prompt included, last 200 kept); default is on. |
 | `claudeUsage` | Set to `false` to disable polling Claude usage; default is on. |
 | `chatgptUsage` | Set to `false` to disable polling ChatGPT usage with the Codex login; default is on. |
 | `localUsage` | Set to `false` to disable counting local tokens for providers without a percentage; default is on. |

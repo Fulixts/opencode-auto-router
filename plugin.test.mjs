@@ -11,11 +11,15 @@ test("Auto changes providers at admission and resolves a real model for each req
   const hooks = {};
   const notes = [];
   const stored = {};
+  let rejectLogWrites = true;
   let rpcImpl;
   const session = { model: { providerID: "left", id: "jai-auto" } };
   await plugin.setup({
     options: { claudeUsage: false, chatgptUsage: false },
-    storage: { get: async key => stored[key], set: async (key, value) => { stored[key] = value; } },
+    storage: { get: async key => stored[key], set: async (key, value) => {
+      if (key === "routeLog" && rejectLogWrites) throw new Error("storage unavailable");
+      stored[key] = structuredClone(value);
+    } },
     rpc: { register: async (_, impl) => { rpcImpl = impl; return { events: { emit: async () => {} } }; } },
     tool: { transform: fn => fn({ add() {} }), hook: (name, fn) => { hooks[name] = fn; } },
     model: {
@@ -45,9 +49,14 @@ test("Auto changes providers at admission and resolves a real model for each req
   await hooks.prompt({ sessionID: "s", prompt: { text: "Diagnose this regression" } });
   assert.equal(session.model.providerID, "right");
   assert.match(notes.at(-1), /routing to right\/opus/);
+  const handoff = { tool: "jai_handoff", status: "completed", sessionID: "s", input: { stage: "diagnosis", findings: "found the bug" }, result: { content: "" } };
+  await hooks["execute.after"](handoff);
+  assert.match(handoff.result.content, /Next stage: diagnosis \(right\/opus\)/);
   const retry = { sessionID: "s", model: { providerID: "right", id: "opus" }, error: { message: "quota" }, decision: { retry: false } };
   await hooks.retry(retry);
   assert.deepEqual(retry.decision, { retry: true, delay: 0 });
+  assert.equal(stored.routeLog, undefined);
+  rejectLogWrites = false;
   assert.deepEqual(session.model, { providerID: "left", id: "jai-auto", variant: "mini" });
   session.model = { providerID: "right", id: "jai-auto", variant: "opus" };
   for (const kind of ["primary", "compaction", "generate", "title"]) {
@@ -69,4 +78,16 @@ test("Auto changes providers at admission and resolves a real model for each req
   session.model = { providerID: "left", id: "mini" };
   await hooks.prompt({ sessionID: "s", prompt: { text: "diagnose" } });
   assert.deepEqual(session.model, { providerID: "left", id: "mini" });
+  const manualRetry = { ...retry, model: session.model, decision: { retry: false } };
+  await hooks.retry(manualRetry);
+  assert.equal(manualRetry.decision.retry, false);
+  assert.equal(stored.routeLog.at(-1).outcome.fallback, undefined);
+  const log = stored.routeLog;
+  assert.equal(log[0].prompt, "Diagnose this regression");
+  assert.equal(log[0].stage, "diagnosis");
+  assert.equal(log[0].profile, "deep");
+  assert.equal(log[0].model, "right/opus");
+  assert.equal(log[0].outcome.handoff, "diagnosis");
+  assert.equal(log[1].outcome.fallback, "right/opus");
+  assert.equal(log.at(-1).outcome.manualSwitch, "left/mini");
 });
