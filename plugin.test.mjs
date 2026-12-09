@@ -45,6 +45,9 @@ test("Auto changes providers at admission and resolves a real model for each req
   await hooks.prompt({ sessionID: "s", prompt: { text: "Diagnose this regression" } });
   assert.equal(session.model.providerID, "right");
   assert.match(notes.at(-1), /routing to right\/opus/);
+  const handoff = { tool: "jai_handoff", status: "completed", sessionID: "s", input: { stage: "diagnosis", findings: "found the bug" }, result: { content: "" } };
+  await hooks["execute.after"](handoff);
+  assert.match(handoff.result.content, /Next stage: diagnosis \(right\/opus\)/);
   const retry = { sessionID: "s", model: { providerID: "right", id: "opus" }, error: { message: "quota" }, decision: { retry: false } };
   await hooks.retry(retry);
   assert.deepEqual(retry.decision, { retry: true, delay: 0 });
@@ -69,4 +72,12 @@ test("Auto changes providers at admission and resolves a real model for each req
   session.model = { providerID: "left", id: "mini" };
   await hooks.prompt({ sessionID: "s", prompt: { text: "diagnose" } });
   assert.deepEqual(session.model, { providerID: "left", id: "mini" });
+  const log = stored.routeLog;
+  assert.equal(log[0].prompt, "Diagnose this regression");
+  assert.equal(log[0].stage, "diagnosis");
+  assert.equal(log[0].profile, "deep");
+  assert.equal(log[0].model, "right/opus");
+  assert.equal(log[0].outcome.handoff, "diagnosis");
+  assert.equal(log[1].outcome.fallback, "right/opus");
+  assert.equal(log.at(-1).outcome.manualSwitch, "left/mini");
 });

@@ -59,6 +59,16 @@ export default Plugin.define({
     const usage = new Map(Object.entries((await ctx.storage.get("usage")) ?? {}));
     // Providers the user hid from the Desktop header badge.
     const hiddenUsage = new Set((await ctx.storage.get("usageHidden")) ?? []);
+    // Local routing decisions (prompt included) so the keyword rules can be tuned from real outcomes.
+    const routeLog = (await ctx.storage.get("routeLog")) ?? [];
+    const saveRouteLog = async () => {
+      if (ctx.options.routeLog === false) return;
+      routeLog.splice(0, Math.max(0, routeLog.length - 200));
+      await ctx.storage.set("routeLog", routeLog);
+    };
+    const lastDecision = sessionID => {
+      for (let i = routeLog.length - 1; i >= 0; i--) if (routeLog[i].sessionID === sessionID) return routeLog[i];
+    };
     // Drop the raw header dumps an earlier diagnostic build stored.
     for (const { key } of (await ctx.storage.scan?.({ prefix: "capture/" }))?.entries ?? []) await ctx.storage.remove(key);
     await ctx.model.transform(editor => {
@@ -223,7 +233,14 @@ export default Plugin.define({
     async function route(sessionID, input, why, announce = false) {
       const session = await ctx.session.get({ sessionID });
       const selected = session.model;
-      if (selected?.id !== alias || !owners.has(selected.providerID)) return;
+      if (selected?.id !== alias || !owners.has(selected.providerID)) {
+        const last = lastDecision(sessionID);
+        if (last && !last.outcome.manualSwitch && selected) {
+          last.outcome.manualSwitch = `${selected.providerID}/${selected.id}`;
+          await saveRouteLog();
+        }
+        return;
+      }
       lastInput.set(sessionID, input);
       const now = Date.now();
       const { data } = await ctx.model.list();
@@ -240,6 +257,18 @@ export default Plugin.define({
       // the session's variant carries the target across continuations and reloads.
       await ctx.session.switchModel({ sessionID, model: { providerID: model.providerID, id: alias, variant: model.id } });
       const target = `${model.providerID}/${model.id}`;
+      if (ctx.options.routeLog !== false) {
+        routeLog.push({
+          time: new Date().toISOString(), sessionID,
+          prompt: input.text ?? null,
+          stage: input.stage ?? reason, profile: model.profile ?? null,
+          model: target, previous: selected.variant ? `${selected.providerID}/${selected.variant}` : null,
+          headroom: model.headroom ?? null,
+          needsImage: input.needsImage ?? null, contextTokens: input.contextTokens ?? null,
+          why: why ?? null, outcome: {},
+        });
+        await saveRouteLog();
+      }
       // A synthetic message is a user turn: posting one mid-turn (retry, handoff) starts another turn, so only announce at admission.
       if (announce && ctx.options.announce !== false && announced.get(sessionID) !== target) {
         announced.set(sessionID, target);
@@ -253,6 +282,8 @@ export default Plugin.define({
       const id = model.id === alias ? model.variant : model.id;
       failed.set(`${model.providerID}/${id}`, Date.now() + cooldown);
       await saveUsage(model.providerID, { lastError: { model: id, message: String(error.message).slice(0, 200), time: new Date().toISOString() } }).catch(() => {});
+      const last = lastDecision(sessionID);
+      if (last && !last.outcome.fallback) { last.outcome.fallback = `${model.providerID}/${id}`; await saveRouteLog(); }
       try {
         const target = await route(sessionID, lastInput.get(sessionID) ?? {}, `fallback after ${model.providerID}/${id} failed: ${error.message}`.slice(0, 200));
         if (target) event.decision = { retry: true, delay: 0 };
@@ -289,7 +320,9 @@ export default Plugin.define({
     await ctx.tool.hook("execute.after", async event => {
       if (event.tool !== "jai_handoff" || event.status !== "completed") return;
       const { stage, findings } = event.input;
+      const previousDecision = lastDecision(event.sessionID);
       const target = await route(event.sessionID, { stage, text: findings });
+      if (previousDecision && !previousDecision.outcome.handoff) { previousDecision.outcome.handoff = stage; await saveRouteLog(); }
       if (target) event.result.content = `Next stage: ${stage} (${target}). Findings: ${findings}`;
     });
     await ctx.session.hook("context", async event => {
