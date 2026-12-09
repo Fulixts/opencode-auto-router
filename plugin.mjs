@@ -64,7 +64,7 @@ export default Plugin.define({
     const saveRouteLog = async () => {
       if (ctx.options.routeLog === false) return;
       routeLog.splice(0, Math.max(0, routeLog.length - 200));
-      await ctx.storage.set("routeLog", routeLog);
+      await ctx.storage.set("routeLog", routeLog).catch(() => {});
     };
     const lastDecision = sessionID => {
       for (let i = routeLog.length - 1; i >= 0; i--) if (routeLog[i].sessionID === sessionID) return routeLog[i];
@@ -283,10 +283,17 @@ export default Plugin.define({
       failed.set(`${model.providerID}/${id}`, Date.now() + cooldown);
       await saveUsage(model.providerID, { lastError: { model: id, message: String(error.message).slice(0, 200), time: new Date().toISOString() } }).catch(() => {});
       const last = lastDecision(sessionID);
-      if (last && !last.outcome.fallback) { last.outcome.fallback = `${model.providerID}/${id}`; await saveRouteLog(); }
+      const selected = (await ctx.session.get({ sessionID })).model;
+      if (selected?.id !== alias || selected.providerID !== model.providerID || selected.variant !== id) return;
       try {
         const target = await route(sessionID, lastInput.get(sessionID) ?? {}, `fallback after ${model.providerID}/${id} failed: ${error.message}`.slice(0, 200));
-        if (target) event.decision = { retry: true, delay: 0 };
+        if (target) {
+          event.decision = { retry: true, delay: 0 };
+          if (last?.model === `${model.providerID}/${id}` && !last.outcome.manualSwitch) {
+            last.outcome.fallback = last.model;
+            await saveRouteLog();
+          }
+        }
       } catch {
         // No other model left: let OpenCode surface the original error.
       }
